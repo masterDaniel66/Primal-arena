@@ -9,9 +9,12 @@ Modes
   Watch AI vs AI    pick two fighters and how long each one trained; choose Random
                     to draw a new fighter for every battle (first to 3 wins)
   Evolution         the same match-up again and again, with more training each time
-  Tournament        four fighters drawn from the five, best of three
+  Tournament        the Human and three others, best of three
   Play vs AI        you fight a trained fighter
   Practice          try every power on a straw dummy that never fights back
+
+The Human has no powers but picks a weapon: spear, bow, sword or crossbow.
+You can put up to five of them on a side.
 
 Playing yourself
   A / D  move       W or Space  jump        Mouse  aim
@@ -23,25 +26,102 @@ Playing yourself
   R                 strike: tidal wave, quake, flame ring, wind blade
   F                 self: mend (hold), stone armour, rocket dash, sky leap
   C                 rare art: blood grip, iron spikes, burning ground, thunderclap
+  As the Human      left attack, right guard, Q roll, E special, R kick, F bandage,
+                    C weapon art; when you fall you carry on as the next one
   Tab or wheel      as Orin: next element (or 1 2 3 4, or click it on screen)
 
 While watching:  B  show what the AI is thinking     1 / 2 / 3  speed
 Every menu works with the mouse or the keyboard.
 Esc - back / pause      F11 - fullscreen (F too, except while you fight)      M - sound
 
-Needs primal_duel.py, primal_sim.py and primal_brains.npz in the same folder,
-plus pygame, numpy and numba. The first start takes a while (it compiles).
+This file is enough to play: on a new computer the first start installs pygame,
+numpy and numba and downloads the other game files (primal_duel.py, primal_sim.py
+and primal_brains.npz) from GitHub. That needs internet and Python 3.10 or newer.
+The first start takes a while (it also compiles).
 """
 
 import ctypes
 import functools
+import importlib.util
 import math
+import os
 import random
+import subprocess
 import sys
+import traceback
+import urllib.request
 
+VERSION = "2"                         # change it whenever the other files on GitHub change
+SOURCE = "https://raw.githubusercontent.com/masterDaniel66/Primal-arena/main/"
+PARTS = ("primal_duel.py", "primal_sim.py", "primal_brains.npz")
+
+
+def stop(*lines):
+    """Explain a problem and keep the window open until it has been read."""
+    print("", *lines, sep="\n")
+    try:
+        input("\nPress Enter to close.")
+    except (EOFError, RuntimeError):            # started without a window to type in
+        pass
+    sys.exit(1)
+
+
+def install_libraries():
+    """Install whatever this computer doesn't have yet."""
+    missing = [name for name in ("numpy", "numba", "pygame") if importlib.util.find_spec(name) is None]
+    if not missing:
+        return
+    if sys.version_info < (3, 10) or sys.maxsize < 2 ** 32:
+        stop("Primal Arena needs 64-bit Python 3.10 or newer. This is Python " + sys.version.split()[0] + ".",
+             "Get Python 3.12 from https://www.python.org/downloads/ and try again.")
+    if "pygame" in missing and sys.version_info >= (3, 14):
+        missing[missing.index("pygame")] = "pygame-ce"      # the version made for the newest Pythons
+    print("First start: installing", ", ".join(missing), "(a minute or two, needs internet)...", flush=True)
+    pip = [sys.executable, "-m", "pip"]
+    if subprocess.call([*pip, "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+        subprocess.call([sys.executable, "-m", "ensurepip", "--upgrade"])
+    if subprocess.call([*pip, "install", "--disable-pip-version-check", "--only-binary=:all:", *missing]):
+        stop("The libraries could not be installed. Check the internet connection.",
+             "If it still fails, install Python 3.12 from https://www.python.org/downloads/ and use that.")
+    importlib.invalidate_caches()
+
+
+def fetch_parts():
+    """Download the other game files if they are not next to this one."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if all(os.path.exists(os.path.join(here, name)) for name in PARTS):
+        return
+    folder = os.path.join(here, "primal_files_" + VERSION)
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:                             # not allowed to write here
+        folder = os.path.join(os.path.expanduser("~"), "primal_files_" + VERSION)
+        os.makedirs(folder, exist_ok=True)
+    for name in PARTS:
+        path = os.path.join(folder, name)
+        if os.path.exists(path):
+            continue
+        print("Downloading", name, "...", flush=True)
+        try:
+            with urllib.request.urlopen(SOURCE + name, timeout=60) as page:
+                data = page.read()
+            with open(path + ".part", "wb") as file:
+                file.write(data)
+            os.replace(path + ".part", path)    # only complete files get their real name
+        except OSError as problem:
+            stop("Could not download %s: %s" % (name, problem), "Check the internet connection, or download these from",
+                 "https://github.com/masterDaniel66/Primal-arena and put them next to this file:", "  " + ", ".join(PARTS))
+    sys.path.insert(0, folder)
+
+
+install_libraries()
+fetch_parts()
+
+# noinspection PyPep8
 import numpy as np
 from numba import njit
 import pygame
+# noinspection PyProtectedMember
 from pygame._sdl2.video import Window
 
 import primal_sim as sim
@@ -49,19 +129,35 @@ from primal_duel import FIGHTERS, GOLD, GREY, INK, WHITE, audio, clamp, mix, tex
 
 W, H = sim.W, sim.H
 ORIN, RANDOM, DUMMY = 4, 5, 6           # Orin masters all four elements
+HUMAN = sim.HUMAN                       # 7: no powers, only a weapon
+EVERYONE = (0, 1, 2, 3, ORIN, HUMAN)
+PICKS = (*EVERYONE, RANDOM)
+WEAPONS = ("Spear", "Bow", "Sword", "Crossbow", "Mixed")
+MIXED, MOST = 4, 5                      # Mixed: everyone gets a random weapon
 LOOKS = FIGHTERS[:4] + [                # one per element, then Orin
     dict(name="Orin", element="all", title="The Fourfold", skin=(196, 142, 108), hair=(66, 48, 104), style="hood",
          coat=(86, 64, 132), trim=(236, 204, 120), legs=(48, 40, 74), build=0, glow=(204, 170, 255))]
 STRAW = dict(skin=(222, 184, 110), hair=(150, 104, 58), style="dummy", coat=(204, 160, 88), trim=(190, 62, 58),
              legs=(120, 82, 50), build=2, glow=(236, 204, 130))
-NAMES = sim.NAMES + ("Orin", "Random", "Dummy")
-GLOW = [f["glow"] for f in LOOKS] + [GOLD, STRAW["glow"]]
-ELEMENTS = ("Water", "Earth", "Fire", "Air", "All four elements", "New every battle", "Practice target")
+FOLK = [dict(skin=skin, hair=hair, style="short", coat=coat, trim=trim, legs=(62, 56, 60), build=0, glow=(226, 214, 190))
+        for skin, hair, coat, trim in (((214, 164, 128), (92, 60, 40), (112, 120, 92), (196, 170, 110)),
+                                       ((142, 98, 72), (34, 28, 32), (122, 84, 72), (206, 186, 150)),
+                                       ((236, 196, 164), (190, 140, 74), (86, 104, 124), (190, 176, 140)),
+                                       ((112, 76, 58), (52, 38, 34), (134, 118, 80), (90, 70, 60)),
+                                       ((224, 178, 140), (146, 70, 44), (104, 88, 112), (200, 180, 130)))]
+NAMES = sim.NAMES + ("Orin", "Random", "Dummy", "Human")
+GLOW = [f["glow"] for f in LOOKS] + [GOLD, STRAW["glow"], FOLK[0]["glow"]]
+ELEMENTS = ("Water", "Earth", "Fire", "Air", "All four elements", "New every battle", "Practice target", "No powers")
 POWERS = [("Stream", "Hold water", "Freeze", "Ice fan", "Tidal wave", "Mend", "Blood grip"), ("Hurl rock", "Hold rocks", "Pillar", "Great boulder", "Quake", "Stone armour", "Iron spikes"),
           ("Flame jet", "Hold fire", "Blue flame", "Lightning", "Flame ring", "Rocket dash", "Burning ground"), ("Gust", "Hold wind", "Wind shield", "Vortex", "Wind blade", "Sky leap", "Thunderclap"),
           ("Switches between", "water, earth,", "fire and air", "during the fight"),
-          ("Draws one of", "the five fighters", "for each first-to-3", "battle"),
+          ("Draws one of", "the six fighters", "for each first-to-3", "battle"),
           ("Never fights back", "and mends itself")]
+ARMS = [("Thrust", "Guard", "Roll", "Throw spear", "Kick", "Bandage", "Pole vault"),
+        ("Shoot", "Guard", "Roll", "Arrow rain", "Kick", "Bandage", "Fire arrow"),
+        ("Slash", "Guard", "Roll", "Spin slash", "Kick", "Bandage", "Leaping cut"),
+        ("Shoot bolt", "Guard", "Roll", "Piercing bolt", "Kick", "Bandage", "Triple bolt"),
+        ("A random weapon", "for everyone,", "new every fight")]
 # keys are read by their place on the keyboard, so any language layout works
 PLACES = {getattr(pygame, "KSCAN_" + c): getattr(pygame, "K_" + c.lower()) for c in "ABCDEFMPQRSW1234"}
 PLACES.update({getattr(pygame, "KSCAN_KP" + c): getattr(pygame, "K_" + c) for c in "1234"})
@@ -480,7 +576,7 @@ def cube_picture(size, color):
 
 def cube(s, x, y, size, color):
     """One loose cube."""
-    s.blit(cube_picture(max(2, int(size)), tuple(color)), (int(x - size / 2), int(y - size / 2)))
+    s.blit(cube_picture(max(2, int(size) - 1), tuple(color)), (int(x - size / 2), int(y - size / 2)))
 
 
 @functools.lru_cache(maxsize=None)
@@ -586,6 +682,11 @@ def draw_chunky(look, t, legs=(-4, 0, 4, 0), hands=(-8, 5, 9, 4), lean=0, white=
                                  (hx - 11 + k * 4 + sway * .5, hy - 14 - (k % 2) * 3)])
         rect(hair, hx - 9, hy - 6, 5, 9, 1)
         rect(hair, hx, hy - 4, 9, 1)
+    elif style == "short":                                  # short hair and a strap across the chest
+        rect(hair, hx - 9, hy - 9, 18, 5, 2)
+        rect(hair, hx - 9, hy - 6, 5, 8, 1)
+        rect(hair, hx + 5, hy - 6, 4, 2)
+        pygame.draw.line(s, mix(trim, INK, .35), (chest[0] - 6, 54), (chest[0] + 6, 62), 2)
     elif style == "dummy":                                  # a straw tuft, a rope and a painted target
         for k in range(4):
             pygame.draw.line(s, trim if k == 1 else hair, (hx - 1, hy - 8), (hx - 8 + k * 5, hy - 15 + k % 2 * 2), 2)
@@ -615,6 +716,53 @@ def draw_chunky(look, t, legs=(-4, 0, 4, 0), hands=(-8, 5, 9, 4), lean=0, white=
     return out
 
 
+def powers_of(el, weapon):
+    """The names of what a fighter can do."""
+    return ARMS[weapon] if el == HUMAN else POWERS[el]
+
+
+def draw_weapon(s, x, y, weapon, a, ready=True):
+    """A weapon held at x, y and pointing in direction a."""
+    ux, uy = math.cos(a), math.sin(a)
+
+    def line(color, start, end, wide=2, side=0.0):
+        pygame.draw.line(s, color, (x + ux * start - uy * side, y + uy * start + ux * side),
+                         (x + ux * end - uy * side, y + uy * end + ux * side), wide)
+
+    def limbs(at, size, bend):
+        """The curved part of a bow, across the direction it points."""
+        pts = [(x + ux * (at - abs(k) * abs(k) * bend) - uy * k * size, y + uy * (at - abs(k) * abs(k) * bend) + ux * k * size)
+               for k in (-1, -.6, 0, .6, 1)]
+        pygame.draw.lines(s, INK, False, pts, 4)
+        pygame.draw.lines(s, (166, 112, 66), False, pts, 2)
+        return pts[0], pts[-1]
+
+    if weapon == sim.SPEAR:
+        line(INK, -17, 29, 4)
+        line((166, 120, 76), -16, 21)
+        line((222, 230, 240), 21, 28, 3)
+    elif weapon == sim.SWORD:
+        line(INK, -4, 23, 5)
+        line((214, 224, 236), 3, 22, 3)
+        line(WHITE, 4, 21, 1)
+        line((120, 84, 54), -3, 2, 3)
+        pygame.draw.line(s, GOLD, (x + ux * 3 - uy * 4, y + uy * 3 + ux * 4), (x + ux * 3 + uy * 4, y + uy * 3 - ux * 4), 2)
+    elif weapon == sim.BOW:
+        top, low = limbs(5, 13, 8)
+        back = (x - ux * (6 if ready else 2), y - uy * (6 if ready else 2))
+        pygame.draw.lines(s, (232, 226, 210), False, (top, back, low), 1)
+        if ready:
+            line((226, 206, 170), -6, 10, 1)
+            line(WHITE, 9, 12)
+    else:
+        line(INK, -7, 11, 5)
+        line((140, 94, 58), -6, 10, 3)
+        top, low = limbs(10, 8, 5)
+        pygame.draw.lines(s, (232, 226, 210), False, (top, (x + ux * (2 if ready else 8), y + uy * (2 if ready else 8)), low), 1)
+        if ready:
+            line((224, 230, 240), 2, 13, 1)
+
+
 def text_width(words):
     return text_image(words, WHITE).get_width()
 
@@ -622,26 +770,36 @@ def text_width(words):
 class Match:
     """One fight on screen: the simulation plus everything needed to show it."""
 
-    def __init__(self, el, stage, brains):
-        self.w = sim.Fights(1)
+    def __init__(self, el, stage, brains, weapons=(MIXED, MIXED), many=(1, 1)):
+        self.many = [n if e == HUMAN else 1 for e, n in zip(el, many)]
+        self.side = [0, 1] + [0] * (self.many[0] - 1) + [1] * (self.many[1] - 1)       # the team of each one
+        self.count = len(self.side)
+        self.w = sim.Fights(1, self.count)
         f = self.w.F[0]
+        for i, team in enumerate(self.side):
+            f[i, sim.TEAM], f[i, sim.TOP] = team, sim.MAX_HP
+            f[i, sim.WEAPON] = random.randrange(4) if weapons[team] == MIXED else weapons[team]
+        self.w.restart()
+        self.w.balance(brains.edge)
         if f[0, sim.X] > f[1, sim.X]:           # start on the side where the name is shown
-            for k in (sim.X, sim.AX, sim.FACE):
-                f[0, k], f[1, k] = float(f[1, k]), float(f[0, k])
-        self.who = list(el)                     # the fighters
+            f[:, sim.X] = W - f[:, sim.X]
+            f[:, sim.AX] *= -1
+            f[:, sim.FACE] *= -1
+        self.who = list(el)                     # who leads each side
+        el = [el[team] for team in self.side]
         el = [random.randrange(4) if e == ORIN else sim.EARTH if e == DUMMY else e for e in el]
         self.w.el[0] = el                       # the element each one is using now
-        self.hold = [0, 0]
+        self.hold = [0] * self.count
         self.el, self.stage, self.brains = list(el), list(stage), brains    # stage None = a person
         self.rng = np.random.default_rng()
-        self.act = np.zeros((2, 6), np.float32)
-        self.hands = [[-9, 6, 9, 5], [-9, 6, 9, 5]]
-        self.squash, self.grounded, self.fall = [0.0, 0.0], [True, True], [0.0, 0.0]
-        self.walk = [0.0, 0.0]
-        self.parts, self.numbers, self.bolts, self.odds = [], [], [], [None, None]
-        self.value, self.mind = [0, 0], [None, None]
+        self.act = np.zeros((self.count, 6), np.float32)
+        self.hands = [[-9, 6, 9, 5] for _ in self.side]
+        self.squash, self.grounded, self.fall = [0.0] * self.count, [True] * self.count, [0.0] * self.count
+        self.walk = [0.0] * self.count
+        self.parts, self.numbers, self.bolts, self.odds = [], [], [], [None] * self.count
+        self.value, self.mind = [0] * self.count, [None] * self.count
         self.t, self.over, self.shake, self.wait = 0, 0, 0.0, 50
-        self.shown = [sim.MAX_HP, sim.MAX_HP]
+        self.shown = [sim.MAX_HP] * self.count
         self.dust = COLORS[0][4]
         self.island, self.island_shape = pygame.Surface((W, H), pygame.SRCALPHA), None
         self.rings = []                         # thunderclaps spreading out: x, y, age
@@ -650,6 +808,20 @@ class Match:
     @property
     def winner(self):
         return int(self.w.M[0, 2])
+
+    def first(self, team):
+        """The first one of a team who is still standing."""
+        up = [i for i, t in enumerate(self.side) if t == team and self.w.F[0, i, sim.HP] > 0]
+        return up[0] if up else team
+
+    def title(self, team):
+        """Name of a side, such as Torv or Human x3."""
+        return NAMES[self.who[team]] + (" x%d" % self.many[team] if self.many[team] > 1 else "")
+
+    def health(self, team):
+        """Health left and full health of a whole side."""
+        mine = [self.w.F[0, i] for i, t in enumerate(self.side) if t == team]
+        return sum(float(f[sim.HP]) for f in mine), sum(float(f[sim.TOP]) for f in mine)
 
     def practice(self, person):
         """One frame against the dummy: nobody can lose and focus never runs out."""
@@ -673,7 +845,7 @@ class Match:
             self.calm += 1
         if dummy[sim.HP] < 80 or self.calm > 90:
             dummy[sim.HP] = sim.MAX_HP
-        if self.el[0] != sim.WATER:
+        if self.el[0] not in (sim.WATER, HUMAN):
             me[sim.HP] = sim.MAX_HP
         elif me[sim.HP] >= sim.MAX_HP and me[sim.ACT] != sim.P_SELF:
             me[sim.HP] = sim.MAX_HP / 2                     # so that there is something to mend
@@ -683,7 +855,7 @@ class Match:
 
     def switch(self, i, el):
         """Orin changes element."""
-        if self.who[i] != ORIN or el == self.el[i] or self.hold[i] > 0:
+        if self.who[self.side[i]] != ORIN or el == self.el[i] or self.hold[i] > 0:
             return
         self.el[i] = self.w.el[0, i] = el
         self.hold[i] = 6 if self.stage[i] is None else 130
@@ -711,15 +883,18 @@ class Match:
         if not self.over:
             if int(w.M[0, 0]) % sim.DECIDE == 0:
                 obs = w.sense()[0]
-                for i in (0, 1):
-                    if self.stage[i] is not None:
-                        if self.who[i] == ORIN:
+                for i, team in enumerate(self.side):
+                    stage = self.stage[team]
+                    if stage is None and i > 1:             # a person's companions think for themselves
+                        stage = len(self.brains.minutes) - 1
+                    if stage is not None and w.F[0, i, sim.HP] > 0:
+                        if self.who[team] == ORIN:
                             self.pick_element(i, obs[i])
                         choice, self.odds[i], self.value[i], self.mind[i] = self.brains.think(
-                            self.stage[i], self.el[i], obs[i], self.rng)
+                            stage, self.el[i], obs[i], self.rng)
                         sim.decode_one(w.F[0], i, choice, self.act[i])
             if person is not None:
-                self.act[0] = person
+                self.act[self.first(0)] = person
             w.dealt[:] = 0
             sim.play_frame(w.F[0], w.B[0], w.T[0], w.M[0], w.el[0], self.act, w.E[0], w.EC[0], w.dealt[0])
             self.read_events()
@@ -749,7 +924,7 @@ class Match:
                 else:
                     self.numbers.append([x, y - 4, 40, a, i])
                 if a > 3:
-                    self.spark(x, y + 20, GLOW[self.el[1 - i]], 6, 2.6)
+                    self.spark(x, y + 20, GLOW[self.el[1 - self.side[i]]], 6, 2.6)
                     self.shake = max(self.shake, a * .3)
                     audio.play("big" if a > 9 else "hit")
             elif t == sim.EV_BREAK:
@@ -775,7 +950,7 @@ class Match:
                 self.spark(x, y, (214, 246, 255), 12, 2)
                 audio.play("block")
             elif t == sim.EV_CAST and self.t % 3 == 0:
-                audio.play(("water", "earth", "fire", "air")[int(a)])
+                audio.play("air" if a == HUMAN else ("water", "earth", "fire", "air")[int(a)])
 
     def effects(self):
         for p in self.parts:
@@ -792,7 +967,7 @@ class Match:
             b[4] -= 1
         self.bolts = [b for b in self.bolts if b[4] > 0]
         self.rings = [[x, y, age + 1] for x, y, age in self.rings if age < 16]
-        for i in (0, 1):
+        for i in range(self.count):
             hp = float(self.w.F[0, i, sim.HP])
             self.shown[i] = max(hp, self.shown[i] - 1.2)
 
@@ -809,7 +984,10 @@ class Match:
             if b[sim.KIND] == sim.K_VORTEX:
                 self.draw_thing(s, b, arena, ox, oy)
         self.draw_water(s, [b for b in stuff if b[sim.KIND] == sim.K_WATER], ox, oy)
-        for i in (0, 1):
+        for b in stuff:
+            if b[sim.KIND] >= sim.K_ARROW:
+                self.draw_arrow(s, b, ox, oy)
+        for i in sorted(range(self.count), key=lambda one: (self.w.F[0, one, sim.HP] > 0, -one)):     # the fallen lie behind
             self.draw_fighter(s, i, ox, oy)
         self.draw_solids(s, stuff, arena, ox, oy)
         self.draw_flames(s, [b for b in stuff if b[sim.KIND] == sim.K_FIRE], ox, oy,
@@ -819,7 +997,7 @@ class Match:
                 self.draw_quake(s, b, arena, ox, oy)
             elif b[sim.KIND] == sim.K_BLADE:
                 self.draw_blade(s, b, ox, oy)
-        for i in (0, 1):
+        for i in range(self.count):
             if self.w.F[0, i, sim.GRIP] > 0:
                 self.draw_grip(s, i, ox, oy)
         for b in stuff:                         # placed things blink before they drop
@@ -837,7 +1015,7 @@ class Match:
             self.draw_bolt(s, x0, y0, x1, y1, life)
         for x, y, life, amount, i in self.numbers:
             if amount >= 1:
-                text(s, str(round(amount)), clamp(x, 10, W - 10), y, GLOW[self.el[1 - i]] if life > 10 else GREY,
+                text(s, str(round(amount)), clamp(x, 10, W - 10), y, GLOW[self.el[1 - self.side[i]]] if life > 10 else GREY,
                      2 if amount >= 10 else 1, "center")
 
     def draw_ground(self, s, arena, ox, oy):
@@ -882,7 +1060,7 @@ class Match:
                     self.parts.append([x, y, vx * .5 + random.uniform(-.8, .8), vy * .5 - random.random() * 1.4, 16,
                                        (190, 236, 250), 2, .14])
         for group in clumps(drops, 17):
-            paint_cubes(s, group, 6, LIQUID, self.t, "soft", (120, 196, 244))
+            paint_cubes(s, group, 4, LIQUID, self.t, "soft", (120, 196, 244))
 
     def draw_flames(self, s, flames, ox, oy, hot=()):
         """Fire, burning fighters and blue fireballs."""
@@ -915,14 +1093,14 @@ class Match:
                     s.blit(halo(tint, size), (int(x) - size, int(y) - size - 6), special_flags=pygame.BLEND_RGB_ADD)
         for spots, palette in ((heat, FLAME), (blue, BLUE)):
             for group in clumps(spots, 22):
-                paint_cubes(s, group, 5, palette, self.t, "fire")
+                paint_cubes(s, group, 4, palette, self.t, "fire")
 
     def draw_solids(self, s, stuff, arena, ox, oy):
         """Ice, rock, iron and wind: pieces of a kind that touch become one body of cubes."""
         stone = mix((168, 126, 96), COLORS[arena][5], .25)
         rock = ((.3, stone, 255), (.75, mix(stone, WHITE, .08), 255))
-        for kind, palette, size, style, edge in ((sim.K_PUFF, WIND, 6, "soft", None), (sim.K_ICE, CRYSTAL, 6, "solid", (40, 92, 146)),
-                                                 (sim.K_ROCK, rock, 7, "solid", INK), (sim.K_IRON, STEEL, 5, "solid", INK)):
+        for kind, palette, size, style, edge in ((sim.K_PUFF, WIND, 4, "soft", None), (sim.K_ICE, CRYSTAL, 4, "solid", (40, 92, 146)),
+                                                 (sim.K_ROCK, rock, 5, "solid", INK), (sim.K_IRON, STEEL, 4, "solid", INK)):
             spots = []
             for b in stuff:
                 if b[sim.KIND] != kind:
@@ -976,7 +1154,7 @@ class Match:
 
     def draw_grip(self, s, i, ox, oy):
         """Red threads from the caster's hand that wrap around the one they hold."""
-        f, g = self.w.F[0, i], self.w.F[0, 1 - i]
+        f, g = self.w.F[0, i], self.w.F[0, 1 - self.side[i]]
         x0, y0 = float(g[sim.X] + g[sim.AX] * 14) + ox, float(g[sim.Y] - 20 + g[sim.AY] * 14) + oy
         x1, y1 = float(f[sim.X]) + ox, float(f[sim.Y]) - 18 + oy
         dx, dy = x1 - x0, y1 - y0
@@ -987,13 +1165,60 @@ class Match:
                 v = q * 7 / n
                 w = math.sin(v * 9 + self.t * .4 + k * 3.14) * 6 * math.sin(v * 3.14)
                 chain.append((x0 + dx * v - dy / n * w, y0 + dy * v + dx / n * w, 1, 4, 4))
-        paint_cubes(s, chain, 5, BLOOD, self.t, "solid", (62, 8, 24))
+        paint_cubes(s, chain, 4, BLOOD, self.t, "solid", (62, 8, 24))
         for k in range(10):                     # and two rings of cubes circling the body
             a = self.t * .14 + k * 1.257
             cage.append((math.sin(a), x1 + math.cos(a) * 18, y1 + (-9 if k < 5 else 9) + math.sin(a) * 5))
         for depth, x, y in sorted(cage):
             cube(s, x, y, 6 if depth > 0 else 4, (214, 44, 64) if depth > 0 else (124, 18, 38))
         s.blit(halo((74, 8, 18), 30), (int(x1) - 30, int(y1) - 30), special_flags=pygame.BLEND_RGB_ADD)
+
+    def draw_arrow(self, s, b, ox, oy):
+        """An arrow, a bolt or a thrown spear, in flight or stuck in the ground."""
+        x, y, a, state = float(b[sim.BX]) + ox, float(b[sim.BY]) + oy, float(b[sim.ANG]), int(b[sim.HEAT])
+        ux, uy = math.cos(a), math.sin(a)
+        if b[sim.KIND] == sim.K_SPEAR:
+            draw_weapon(s, x - ux * 12, y - uy * 12, sim.SPEAR, a)
+            return
+        n = 13 if b[sim.R] < 3.5 else 10
+        pygame.draw.line(s, INK, (x - ux * n, y - uy * n), (x + ux * 2, y + uy * 2), 3)
+        pygame.draw.line(s, (206, 164, 110), (x - ux * n, y - uy * n), (x, y), 1)
+        pygame.draw.line(s, (236, 240, 246), (x - ux * 2, y - uy * 2), (x + ux * 2, y + uy * 2), 2)
+        pygame.draw.line(s, (214, 74, 66), (x - ux * n, y - uy * n), (x - ux * (n - 3), y - uy * (n - 3)), 2)
+        if state == 1:                          # burning
+            paint_cubes(s, [(x, y, 1.0, 7, 8)], 3, FLAME, self.t, "fire")
+        elif state == 2:
+            pygame.draw.line(s, (180, 220, 255), (x - ux * 26, y - uy * 26), (x - ux * n, y - uy * n), 1)
+
+    def draw_arms(self, s, i, px, py, lean):
+        """The weapon in a human's hand, moving with the attack."""
+        f, hand = self.w.F[0, i], self.hands[i]
+        weapon, move, left = int(f[sim.WEAPON]), int(f[sim.MOVE]), float(f[sim.SWING])
+        face, a = float(f[sim.FACE]), math.atan2(float(f[sim.AY]), float(f[sim.AX]))
+        x, y = px + (lean + hand[2]) * face, py - 14 + hand[3]
+        ready, part = f[sim.CD] < 12, 1 - left / 12
+        striking = left > 0 and move not in (sim.P_SHAPE, sim.P_STRIKE)
+        if self.over:
+            a = -math.pi / 2 + .2 * face
+        elif f[sim.GUARD] > 0:                  # held across the body
+            a = -math.pi / 2 + .25 * face
+            pygame.draw.arc(s, (226, 236, 246), (px - 20, py - 40, 40, 42), *((-.9, .9) if face > 0 else (2.24, 4.04)), 2)
+        elif weapon == sim.SWORD:
+            a = a + (-1.7 + part * 2.7) * face if striking else a - .8 * face
+        elif weapon == sim.SPEAR:
+            if striking:
+                push = math.sin(part * 3.14) * 16
+                x, y = x + math.cos(a) * push, y + math.sin(a) * push
+            if move == sim.P_SPECIAL and f[sim.CD] > 18:
+                return                          # it has just been thrown
+        if striking and weapon == sim.SWORD:    # the trail of the blade
+            cx, cy, r = px, py - 20, 34 if move == sim.P_PUSH else 42
+            whole = 6.283 if move == sim.P_SPECIAL else 2.6
+            for k in range(9):
+                u = a - (k / 9) * whole * face * min(1.0, part * 1.6)
+                big = 5 - k * .45
+                cube(s, cx + math.cos(u) * r, cy + math.sin(u) * r, big, mix(WHITE, (150, 180, 210), k / 9))
+        draw_weapon(s, x, y, weapon, a, ready)
 
     @staticmethod
     def draw_blade(s, b, ox, oy):
@@ -1027,11 +1252,18 @@ class Match:
                 pygame.draw.circle(s, (188, 150, 255), (x, y), 9, 2)
                 pygame.draw.circle(s, (255, 252, 226), (x, y), 4)
 
+    def look(self, i):
+        who = self.who[self.side[i]]
+        return STRAW if who == DUMMY else FOLK[(i + self.side[i] * 2) % len(FOLK)] if who == HUMAN else LOOKS[who]
+
     def draw_fighter(self, s, i, ox, oy):
         f, el = self.w.F[0, i], self.el[i]
         x, y, vx, vy = (float(f[k]) for k in (sim.X, sim.Y, sim.VX, sim.VY))
         ax, ay, face, power = float(f[sim.AX]), float(f[sim.AY]), float(f[sim.FACE]), int(f[sim.ACT])
         ground, alive = f[sim.GRND] > 0, f[sim.HP] > 0
+        who = self.who[self.side[i]]
+        if who == HUMAN and f[sim.SWING] > 0:
+            power = int(f[sim.MOVE])            # finish the movement of an attack
         # the body stays stiff and upright; only the short legs and hands move
         if ground and abs(vx) > .4 and not self.over:
             self.walk[i] += vx * face * .2
@@ -1066,9 +1298,9 @@ class Match:
         for k, g in enumerate(hands):
             now[k] += (g - now[k]) * .4
         orbs = []
-        if self.who[i] == ORIN and alive:       # four motes circle Orin; the one in use burns brightest
+        if who == ORIN and alive:               # four motes circle Orin; the one in use burns brightest
             orbs = [(e, self.t * .05 + e * 1.571) for e in range(4)]
-        img = draw_chunky(STRAW if self.who[i] == DUMMY else LOOKS[self.who[i]], self.t, legs, now, lean, alive and f[sim.HURT] > 8, GLOW[el])
+        img = draw_chunky(self.look(i), self.t, legs, now, lean, alive and f[sim.HURT] > 8, GLOW[el])
         # a little stretch at take-off and squash on landing
         if self.grounded[i] and not ground and vy < -2:
             self.squash[i] = .14
@@ -1087,6 +1319,7 @@ class Match:
         if face < 0:
             img = pygame.transform.flip(img, True, False)
         px, py = int(x + ox), int(y + oy)
+        rolling = alive and f[sim.SAFE] > 0 and f[sim.MOVE] == sim.P_SHAPE
 
         def motes(front):
             for e, turn in orbs:
@@ -1098,8 +1331,13 @@ class Match:
                         pygame.draw.circle(s, WHITE, spot, 1)
 
         motes(False)
-        if alive:
+        if rolling:                             # head over heels
+            ball = pygame.transform.rotate(pygame.transform.scale(img, (68, 68)), (float(f[sim.SAFE]) - 15) * 24 * (1 if vx > 0 else -1))
+            s.blit(ball, ball.get_rect(center=(px, py - 16)))
+        elif alive:
             s.blit(img, (px - 40, py - 72))
+            if who == HUMAN:
+                self.draw_arms(s, i, px, py, lean)
         else:
             r = img.get_bounding_rect()
             s.blit(img, (px - r.centerx, py - r.bottom + 2))
@@ -1122,6 +1360,8 @@ class Match:
                 if self.t % 3 == 0:
                     self.spark(x + random.uniform(-10, 10), y - 6, (150, 240, 220), 1, .3, 1.1, 0)
                 pygame.draw.arc(s, (120, 220, 230), (px - 17, py - 38, 34, 40), self.t * .2, self.t * .2 + 3.6, 2)
+            elif el == HUMAN and f[sim.HP] < f[sim.TOP] and f[sim.FLASK] > .02 and self.t % 6 == 0:
+                self.spark(x + random.uniform(-8, 8), y - 12, (240, 236, 220), 1, .3, .9, 0)
             elif el == sim.FIRE:
                 self.spark(x, y - 18, (255, 170, 70), 2, 2, 0, 0, 3)
         if alive and f[sim.CHG] > 0:
@@ -1134,12 +1374,12 @@ class Match:
         # bars over the head
         if alive:
             by = max(3, py - 54)
-            s.fill(INK, (px - 16, by, 32, 8 if el != sim.WATER else 11))
+            s.fill(INK, (px - 16, by, 32, 11 if el in (sim.WATER, HUMAN) else 8))
             s.fill((150, 52, 58), (px - 15, by + 1, int(30 * self.shown[i] / sim.MAX_HP), 3))
             s.fill((112, 214, 116), (px - 15, by + 1, int(30 * f[sim.HP] / sim.MAX_HP), 3))
             s.fill((96, 150, 255), (px - 15, by + 5, int(30 * f[sim.FOC] / sim.MAX_FOC), 2))
-            if el == sim.WATER:
-                s.fill((120, 226, 236), (px - 15, by + 8, int(30 * f[sim.FLASK]), 2))
+            if el in (sim.WATER, HUMAN):        # water or bandages left
+                s.fill((120, 226, 236) if el == sim.WATER else (236, 228, 206), (px - 15, by + 8, int(30 * f[sim.FLASK]), 2))
 
 
 class ScreenInfo(ctypes.Structure):
@@ -1180,6 +1420,7 @@ class Game:
         self.last = len(self.brains.minutes) - 1
         self.screen, self.row, self.mode = "title", 0, 0
         self.pick, self.level = [0, 2], [self.last, self.last]
+        self.weapon, self.many, self.arm = [sim.SWORD, sim.BOW], [1, 1], sim.SPEAR      # for humans
         self.arena, self.speed, self.think, self.paused = 0, 1, True, False
         self.pair, self.battle, self.rest = [-1, -1], 1, 0
         self.keys, self.wins, self.match = set(), [0, 0], None
@@ -1312,7 +1553,7 @@ class Game:
     def do_title(self):
         self.demo.update()
         if self.demo.over > 90:
-            a, b = random.sample(range(5), 2)
+            a, b = random.sample(EVERYONE, 2)
             self.demo = Match((a, b), (self.last, self.last), self.brains)
         move = self.hit(pygame.K_DOWN, pygame.K_s) - self.hit(pygame.K_UP, pygame.K_w)
         if move:
@@ -1331,14 +1572,22 @@ class Game:
     def rows(self):
         """The choices on the setup screen: (label, value shown)."""
         if self.mode == 4:
-            return [("You", NAMES[self.pick[0]]), *self.map_rows(), ("Start", "")]
-        left = "You" if self.mode == 3 else "Left fighter"
-        r = [(left, NAMES[self.pick[0]]), ("Opponent" if self.mode == 3 else "Right fighter", NAMES[self.pick[1]])]
+            return [("You", NAMES[self.pick[0]]), *self.arm_rows(0, "Your"), *self.map_rows(), ("Start", "")]
+        r = [("You" if self.mode == 3 else "Left fighter", NAMES[self.pick[0]]), *self.arm_rows(0, "Your" if self.mode == 3 else "Left"),
+             ("Opponent" if self.mode == 3 else "Right fighter", NAMES[self.pick[1]]),
+             *self.arm_rows(1, "Opponent" if self.mode == 3 else "Right")]
         if self.mode == 0:
             r.append(("Left training", self.age(self.level[0])))
         if self.mode in (0, 3):
             r.append(("Opponent training" if self.mode == 3 else "Right training", self.age(self.level[1])))
         return r + [*self.map_rows(), ("Start", "")]
+
+    def arm_rows(self, side, whose):
+        """Humans also choose a weapon and how many of them there are."""
+        if self.pick[side] != HUMAN:
+            return []
+        rows = [(whose + " weapon", WEAPONS[self.weapon[side]])]
+        return rows if self.mode == 4 else rows + [(whose + " humans", str(self.many[side]))]
 
     def group(self):
         """Which group of maps the chosen one belongs to."""
@@ -1357,15 +1606,19 @@ class Game:
         name = rows[self.row][0]
         if turn and name != "Start":
             audio.play("menu")
+            side = 0 if name.startswith(("You", "Left")) else 1
             if name in ("You", "Left fighter", "Right fighter", "Opponent"):
-                self.pick[self.row] = (self.pick[self.row] + turn) % 6
+                self.pick[side] = PICKS[(PICKS.index(self.pick[side]) + turn) % len(PICKS)]
+            elif name.endswith("weapon"):
+                self.weapon[side] = (self.weapon[side] + turn) % len(WEAPONS)
+            elif name.endswith("humans"):
+                self.many[side] = (self.many[side] - 1 + turn) % MOST + 1
             elif name == "Map group":
                 self.arena = GROUPS[(self.group() + turn) % len(GROUPS)][1][0]
             elif name == "Map":
                 maps = GROUPS[self.group()][1]
                 self.arena = maps[(maps.index(self.arena) + turn) % len(maps)]
             else:
-                side = 0 if name.startswith("Left") else 1
                 self.level[side] = (self.level[side] + turn) % (self.last + 1)
         if self.ok():
             if name != "Start":
@@ -1391,19 +1644,23 @@ class Game:
         self.wins = [0, 0]
         before = self.pair
         for _ in range(50):
-            self.pair = [random.randrange(5) if p == RANDOM else p for p in self.pick]
+            self.pair = [random.choice(EVERYONE) if p == RANDOM else p for p in self.pick]
             fresh = all(p != RANDOM or self.pair[k] != before[k] for k, p in enumerate(self.pick))
             if fresh and (self.pair[0] != self.pair[1] or RANDOM not in self.pick):
                 break
         self.begin([self.pair[0], DUMMY] if self.mode == 4 else self.pair, stage)
 
     def begin(self, el, stage):
-        self.match = Match(el, stage, self.brains)
+        chosen = [self.mode != 2 and p == HUMAN for p in self.pick]
+        self.match = Match(el, stage, self.brains, [self.arm if self.mode == 2 else w if c else MIXED for w, c in zip(self.weapon, chosen)],
+                           [n if c and self.mode != 4 else 1 for n, c in zip(self.many, chosen)])
         self.screen, self.paused = "fight", False
         audio.play("bell")
 
     def start_tournament(self):
-        order = random.sample(range(5), 4)
+        order = [HUMAN, *random.sample([e for e in EVERYONE if e != HUMAN], 3)]
+        random.shuffle(order)
+        self.arm = random.randrange(4)          # the Human keeps one weapon for the whole tournament
         self.games = [order[:2], order[2:]]
         self.results, self.wins, self.champion = [], [0, 0], None
         self.arena, self.screen = random.randrange(len(ARENAS)), "bracket"
@@ -1417,7 +1674,7 @@ class Game:
 
     def person(self):
         held, b = self.held, pygame.mouse.get_pressed()
-        f = self.match.w.F[0, 0]
+        f = self.match.w.F[0, self.match.first(0)]
         mx, my = self.mouse()
         power = sim.P_NONE
         for key, p in ((pygame.K_q, sim.P_SHAPE), (pygame.K_e, sim.P_SPECIAL), (pygame.K_r, sim.P_STRIKE),
@@ -1535,11 +1792,16 @@ class Game:
             text(v, ("> " if on else "") + name, W // 2, 74 + i * 20, GOLD if on else WHITE, 2, "center")
             self.button((W // 2 - 110, 69 + i * 20, 220, 20), pygame.K_RETURN, i)
 
-    def portrait(self, i, x, y, face):
+    def portrait(self, i, x, y, face, weapon=None):
         if i == RANDOM:
             text(self.view, "?", x, y - 130, GOLD, 18, "center")
             return
-        img = draw_chunky(STRAW if i == DUMMY else LOOKS[i], self.t, tint=GLOW[self.t // 60 % 4] if i == ORIN else None)
+        look = STRAW if i == DUMMY else FOLK[0 if face > 0 else 2] if i == HUMAN else LOOKS[i]
+        if weapon is not None:
+            weapon = self.t // 50 % 4 if weapon == MIXED else weapon
+        img = draw_chunky(look, self.t, tint=GLOW[self.t // 60 % 4] if i == ORIN else None)
+        if i == HUMAN and weapon is not None:
+            draw_weapon(img, 50, 61, weapon, -1.35 if weapon in (sim.SWORD, sim.SPEAR) else -.15)
         img = pygame.transform.scale(pygame.transform.flip(img, face < 0, False), (320, 320))
         self.view.blit(img, (x - 160, y - 288))
 
@@ -1550,43 +1812,55 @@ class Game:
         text(v, MODES[self.mode], W // 2, 12, GOLD, 3, "center")
         for side, x in ((0, 100), (1, W - 100)):
             i = DUMMY if side and self.mode == 4 else self.pick[side]
-            self.portrait(i, x, 238, 1 - side * 2)
-            text(v, NAMES[i], x, 246, GLOW[i], 3, "center")
+            self.portrait(i, x, 238, 1 - side * 2, self.weapon[side])
+            many = self.many[side] if i == HUMAN and self.mode != 4 else 1
+            text(v, NAMES[i] + (" x%d" % many if many > 1 else ""), x, 246, GLOW[i], 3, "center")
             text(v, ELEMENTS[i], x, 266, WHITE, 1, "center")
-            for k, p in enumerate(POWERS[i]):
+            for k, p in enumerate(powers_of(i, self.weapon[side])):
                 text(v, p, x, 277 + k * 9, WHITE, 1, "center")
-        for k, (name, value) in enumerate(self.rows()):
-            on, y = k == self.row, 54 + k * 34
-            text(v, name, W // 2, y, GOLD if on else WHITE, 3 if name == "Start" else 1, "center")
-            if value:
-                text(v, "< %s >" % value, W // 2, y + 10, WHITE if on else GREY, 2, "center")
-                self.button((W // 2 - 115, y - 4, 115, 30), pygame.K_LEFT, k)     # left half: previous
-                self.button((W // 2, y - 4, 115, 30), pygame.K_RIGHT, k)         # right half: next
-            else:
-                self.button((W // 2 - 100, y - 6, 200, 28), pygame.K_RETURN, k)
+        rows = self.rows()
+        tight = len(rows) > 6                   # many choices: name and value on one line
+        for k, (name, value) in enumerate(rows):
+            on, y = k == self.row, 44 + k * 21 if tight else 54 + k * 34
+            if not value:
+                text(v, name, W // 2, y, GOLD if on else WHITE, 3, "center")
+                self.button((W // 2 - 100, y - 4, 200, 22), pygame.K_RETURN, k)
+                continue
+            mid, at, high = (W // 2 + 56, y, 20) if tight else (W // 2, y + 10, 30)
+            text(v, name, W // 2 - 142 if tight else mid, y + 3 if tight else y, GOLD if on else WHITE, 1, "left" if tight else "center")
+            text(v, "< %s >" % value, mid, at, WHITE if on else GREY, 2, "center")
+            self.button((mid - 100, y - 4, 100, high), pygame.K_LEFT, k)     # left half: previous
+            self.button((mid, y - 4, 100, high), pygame.K_RIGHT, k)          # right half: next
         if self.playing():
-            for k, line in enumerate(("A / D move   W jump   Mouse aim", "Right: hold, let go to place   Left: throw",
+            armed = self.pick[0] == HUMAN
+            for k, line in enumerate(("A / D move   W jump   Mouse aim",
+                                      "Left: attack   Right: guard" if armed else "Right: hold, let go to place   Left: throw",
+                                      "Q roll   E special   R kick   F bandage   C weapon art" if armed else
                                       "Q shape   E special   R strike   F self   C rare art",
                                       "Orin: Tab or mouse wheel changes element")[:4 if self.pick[0] in (ORIN, RANDOM) else 3]):
-                text(v, line, W // 2, 264 + k * 13, WHITE, 1, "center")
+                text(v, line, W // 2, 272 + k * 12, WHITE, 1, "center")
         elif self.mode == 1:
             text(v, "See the same fight after more and more training", W // 2, 290, WHITE, 1, "center")
         text(v, "Click the arrows to change", W // 2, 326, GREY, 1, "center")
         self.label_button("Back", 20, H - 16, pygame.K_ESCAPE)
 
+    @staticmethod
+    def winner_text(m, team):
+        return "Humans win!" if m.many[team] > 1 else NAMES[m.who[team]] + " wins!"
+
     def draw_fight(self):
         v, m = self.view, self.match
         m.draw(v, self.backs[self.arena], self.arena)
         for i, x, side in ((0, 8, "left"), (1, W - 8, "right")):
-            text(v, NAMES[m.who[i]], x, 6, GLOW[m.who[i]], 2, side)
-            f = m.w.F[0, i]
-            for y, high, now, most, color in ((30, 7, f[sim.HP], sim.MAX_HP, (92, 190, 100)),
+            text(v, m.title(i), x, 6, GLOW[m.who[i]], 2, side)
+            f, (hp, full) = m.w.F[0, m.first(i)], m.health(i)
+            for y, high, now, most, color in ((30, 7, hp, full, (92, 190, 100)),
                                               (39, 5, f[sim.FOC], sim.MAX_FOC, (84, 132, 240))):
                 bar = pygame.Rect(8 if i == 0 else W - 128, y, 120, high)
                 part = int(118 * float(now) / most)
                 pygame.draw.rect(v, INK, bar)
                 v.fill(color, (bar.x + 1 if i == 0 else bar.right - 1 - part, y + 1, part, high - 2))
-            text(v, "%d" % math.ceil(f[sim.HP]), 132 if i == 0 else W - 132, 31, WHITE, 1, side)
+            text(v, "%d" % math.ceil(hp), 132 if i == 0 else W - 132, 31, WHITE, 1, side)
             text(v, "%d" % f[sim.FOC], 132 if i == 0 else W - 132, 39, (150, 186, 255), 1, side)
             if m.who[i] == DUMMY:
                 continue
@@ -1608,18 +1882,19 @@ class Game:
                 text(v, ELEMENTS[m.el[i]], x, 9, GLOW[m.el[i]], 1, "center")
         if self.think:
             for i in (0, 1):
-                if m.odds[i] is not None and m.stage[i] is not None:
-                    self.draw_mind(i, 8 if i == 0 else W - 84)
+                k = m.first(i)
+                if m.odds[k] is not None and m.stage[i] is not None:
+                    self.draw_mind(k, 8 if i == 0 else W - 84)
         if m.wait:
             text(v, "Ready", W // 2, 120, GOLD, 5, "center")
         elif m.over > 25:
-            word = "Draw" if m.winner < 0 else NAMES[m.who[m.winner]] + " wins!"
+            word = "Draw" if m.winner < 0 else self.winner_text(m, m.winner)
             text(v, word, W // 2, 112, WHITE if m.winner < 0 else GLOW[m.who[m.winner]], 4, "center")
         if self.playing() and not m.over:
             mx, my = self.mouse()
             pygame.draw.circle(v, WHITE, (mx, my), 4, 1)
-            f = m.w.F[0, 0]
-            if f[sim.ACT] == sim.P_PULL:        # carrying something: show where it will be put
+            f = m.w.F[0, m.first(0)]
+            if f[sim.ACT] == sim.P_PULL and m.el[0] != HUMAN:        # carrying something: show where it will be put
                 spot = float(f[sim.X] + f[sim.AX] * f[sim.REACH]), float(f[sim.Y] - 20 + f[sim.AY] * f[sim.REACH])
                 pygame.draw.circle(v, GLOW[m.el[0]], spot, 24 + math.sin(m.t * .15) * 2, 1)
         if self.playing():
@@ -1634,9 +1909,9 @@ class Game:
     def draw_controls(self):
         """The player's keys and powers along the bottom, and Orin's elements above them."""
         v, m = self.view, self.match
-        el, f = m.el[0], m.w.F[0, 0]
+        el, f = m.el[0], m.w.F[0, m.first(0)]
         keys = ("Left click", "Right click", "Q", "E", "R", "F", "C")
-        for k, (key, name) in enumerate(zip(keys, POWERS[el])):
+        for k, (key, name) in enumerate(zip(keys, powers_of(el, int(f[sim.WEAPON])))):
             x, on = 55 + k * 76, int(f[sim.ACT]) == k + 1
             box = pygame.Rect(x, H - 41, 74, 22)
             self.shade(170, box)
@@ -1655,7 +1930,7 @@ class Game:
         """How likely the network is to use each power, and how it feels about the fight."""
         v, m = self.view, self.match
         self.shade(120, (x - 3, 47, 82, 105))
-        names = ("Wait",) + POWERS[m.el[i]]
+        names = ("Wait",) + powers_of(m.el[i], int(m.w.F[0, i, sim.WEAPON]))
         for k, p in enumerate(m.odds[i][3]):
             text(v, names[k], x, 50 + k * 11, WHITE)
             v.fill(mix(INK, GREY, .4), (x, 57 + k * 11, 72, 2))
@@ -1681,12 +1956,14 @@ class Game:
                 if pair:
                     i = pair[side]
                     text(v, NAMES[i], x - 54, yy + 5, GLOW[i], 2)
+                    if i == HUMAN:
+                        text(v, WEAPONS[self.arm], x + 38, yy + 8, WHITE, 1, "right")
                     if k < len(self.results):
                         text(v, str(self.results[k][2 + side]), x + 54, yy + 5, WHITE, 2, "right")
         for y in (100, 230):
             pygame.draw.lines(v, GREY, False, [(214, y + 8), (250, y + 8), (250, 173), (W // 2 - 14, 173)], 2)
         if self.champion is not None:
-            self.portrait(self.champion, W - 96, 238, -1)
+            self.portrait(self.champion, W - 96, 238, -1, self.arm)
             text(v, NAMES[self.champion], W - 96, 246, GLOW[self.champion], 3, "center")
             text(v, "Champion", W - 96, 268, GOLD, 2, "center")
         self.label_button("Main menu" if self.champion is not None else "Next match", W // 2, H - 18, pygame.K_RETURN)
@@ -1701,7 +1978,7 @@ class Game:
             text(v, "That's %s fights of practice" % format(self.brains.fights[-1], ","), W // 2, 110, GOLD, 2, "center")
         else:
             w = 0 if self.wins[0] > self.wins[1] else 1
-            name = "You win!" if m.stage[w] is None else NAMES[m.who[w]] + " wins!"
+            name = "You win!" if m.stage[w] is None else self.winner_text(m, w)
             text(v, name, W // 2, 96, GLOW[m.who[w]], 4, "center")
             text(v, "%d - %d" % tuple(self.wins), W // 2, 132, WHITE, 3, "center")
         if self.rolling():
@@ -1722,4 +1999,9 @@ class Game:
 
 
 if __name__ == "__main__":
-    Game().run()
+    # noinspection PyBroadException
+    try:
+        Game().run()
+    except Exception:
+        traceback.print_exc()
+        stop("The game stopped because of the error above.")
