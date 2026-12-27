@@ -36,8 +36,9 @@ Esc - back / pause      F11 - fullscreen (F too, except while you fight)      M 
 
 This file is enough to play: on a new computer the first start installs pygame,
 numpy and numba and downloads the other game files (primal_duel.py, primal_sim.py
-and primal_brains.npz) from GitHub. That needs internet and Python 3.10 or newer.
-The first start takes a while (it also compiles).
+primal_brains.npz and primal_code.bin) from GitHub. That needs internet and Python 3.10 or newer.
+primal_code.bin holds ready-made machine code for Python 3.12 on Windows; with any
+other Python the first start takes a minute or more, behind a loading screen.
 """
 
 import ctypes
@@ -48,12 +49,19 @@ import os
 import random
 import subprocess
 import sys
+import threading
+import time
 import traceback
 import urllib.request
 
-VERSION = "2"                         # change it whenever the other files on GitHub change
+VERSION = "3"                         # change it whenever the other files on GitHub change
 SOURCE = "https://raw.githubusercontent.com/masterDaniel66/Primal-arena/main/"
-PARTS = ("primal_duel.py", "primal_sim.py", "primal_brains.npz")
+PARTS = ("primal_duel.py", "primal_sim.py", "primal_brains.npz", "primal_code.bin")
+EXTRA = "primal_code.bin"             # only makes the first start faster, so the game works without it
+
+# the same settings on every computer, so the ready-made machine code fits all of them
+os.environ.update(NUMBA_CPU_NAME="generic", NUMBA_CPU_FEATURES="", NUMBA_LOOP_VECTORIZE="0", NUMBA_SLP_VECTORIZE="0")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")      # the brains are small: more threads only cost memory
 
 
 def stop(*lines):
@@ -77,6 +85,8 @@ def install_libraries():
     if "pygame" in missing and sys.version_info >= (3, 14):
         missing[missing.index("pygame")] = "pygame-ce"      # the version made for the newest Pythons
     print("First start: installing", ", ".join(missing), "(a minute or two, needs internet)...", flush=True)
+    if sys.version_info[:2] == (3, 12) and "numba" in missing:
+        missing[missing.index("numba")] = "numba==0.68.1"   # the ready-made machine code is for this one
     pip = [sys.executable, "-m", "pip"]
     if subprocess.call([*pip, "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
         subprocess.call([sys.executable, "-m", "ensurepip", "--upgrade"])
@@ -89,7 +99,7 @@ def install_libraries():
 def fetch_parts():
     """Download the other game files if they are not next to this one."""
     here = os.path.dirname(os.path.abspath(__file__))
-    if all(os.path.exists(os.path.join(here, name)) for name in PARTS):
+    if all(os.path.exists(os.path.join(here, name)) for name in PARTS if name != EXTRA):
         return
     folder = os.path.join(here, "primal_files_" + VERSION)
     try:
@@ -97,7 +107,8 @@ def fetch_parts():
     except OSError:                             # not allowed to write here
         folder = os.path.join(os.path.expanduser("~"), "primal_files_" + VERSION)
         os.makedirs(folder, exist_ok=True)
-    for name in PARTS:
+    again = all(os.path.exists(os.path.join(folder, name)) for name in PARTS if name != EXTRA)
+    for name in () if again else PARTS:
         path = os.path.join(folder, name)
         if os.path.exists(path):
             continue
@@ -109,6 +120,8 @@ def fetch_parts():
                 file.write(data)
             os.replace(path + ".part", path)    # only complete files get their real name
         except OSError as problem:
+            if name == EXTRA:
+                continue
             stop("Could not download %s: %s" % (name, problem), "Check the internet connection, or download these from",
                  "https://github.com/masterDaniel66/Primal-arena and put them next to this file:", "  " + ", ".join(PARTS))
     sys.path.insert(0, folder)
@@ -118,16 +131,84 @@ install_libraries()
 fetch_parts()
 
 # noinspection PyPep8
-import numpy as np
-from numba import njit
 import pygame
 # noinspection PyProtectedMember
 from pygame._sdl2.video import Window
 
-import primal_sim as sim
 from primal_duel import FIGHTERS, GOLD, GREY, INK, WHITE, audio, clamp, mix, text, text_image
 
-W, H = sim.W, sim.H
+W, H = 640, 360
+
+
+def open_window():
+    """The game window, as large as fits the screen. Returns the one that is there if it's open already."""
+    if pygame.display.get_init() and pygame.display.get_surface():
+        return pygame.display.get_surface()
+    try:                                        # use the screen's real pixels on Windows
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (AttributeError, OSError):
+        pass
+    pygame.init()
+    pygame.display.set_caption("Primal Arena")
+    info = pygame.display.Info()
+    k = max(1.0, int(2 * min((info.current_w - 60) / W, (info.current_h - 100) / H)) / 2)
+    return pygame.display.set_mode((int(W * k), int(H * k)), pygame.RESIZABLE)
+
+
+# noinspection PyProtectedMember,PyUnresolvedReferences
+def load():
+    """Do the slow work behind a loading screen that keeps answering Windows.
+
+    A window that ignores clicks for a few seconds is treated as frozen and gets closed.
+    """
+    state = {"share": 0.0, "note": "Loading", "error": ""}
+
+    def work():
+        # noinspection PyBroadException
+        try:
+            import primal_sim
+            state["note"] = "Getting ready"
+            primal_sim.prepare(lambda share: state.update(share=share))
+            audio.start()
+        except BaseException:
+            state["error"] = traceback.format_exc()
+
+    worker = threading.Thread(target=work, daemon=True)
+    window, view, start = open_window(), pygame.Surface((W, H)), time.monotonic()
+    worker.start()
+    while worker.is_alive():
+        if any(e.type == pygame.QUIT for e in pygame.event.get()):
+            pygame.display.quit()
+            os._exit(0)                         # the translation can't be interrupted politely
+        view.fill(INK)
+        text(view, "Primal Arena", W // 2, 110, GOLD, 5, "center")
+        text(view, state["note"] + "." * (1 + int(time.monotonic() * 2) % 3), W // 2 - 24, 166, WHITE, 1)
+        pygame.draw.rect(view, GREY, (W // 2 - 101, 184, 202, 8), 1)
+        view.fill(GOLD, (W // 2 - 99, 186, int(198 * state["share"]), 4))
+        if time.monotonic() - start > 6:
+            text(view, "Only the first start takes this long.", W // 2, 204, GREY, 1, "center")
+        window = pygame.display.get_surface()
+        ww, wh = window.get_size()
+        k = min(ww / W, wh / H)
+        size = (max(1, int(W * k)), max(1, int(H * k)))
+        window.fill(INK)
+        window.blit(pygame.transform.scale(view, size), ((ww - size[0]) // 2, (wh - size[1]) // 2))
+        pygame.display.flip()
+        worker.join(.04)
+    if state["error"]:
+        print(state["error"], file=sys.stderr)
+        pygame.quit()
+        stop("The game could not get ready because of the error above.")
+
+
+if __name__ == "__main__":
+    load()
+
+# noinspection PyPep8
+import numpy as np
+
+import primal_sim as sim
+
 ORIN, RANDOM, DUMMY = 4, 5, 6           # Orin masters all four elements
 HUMAN = sim.HUMAN                       # 7: no powers, only a weapon
 EVERYONE = (0, 1, 2, 3, ORIN, HUMAN)
@@ -479,44 +560,6 @@ def shades(palette):
     return np.array([(level, *tint, see * CLEAR) for level, tint, see in palette], np.float32)
 
 
-@njit(cache=True)
-def cube_colors(spot, cx, cy, size, a, b, c, d, style, t, swirl, speck, table):
-    """Work out the colour and solidity of every cube of one clump."""
-    color, alpha = np.zeros((c - a, d - b, 3), np.int16), np.zeros((c - a, d - b), np.uint8)
-    n = len(swirl)
-    for i in range(c - a):
-        gx = a + i
-        for j in range(d - b):
-            gy = b + j
-            total = 0.0
-            for k in range(len(spot)):
-                dx = (gx * size + size / 2 + cx - spot[k, 0]) / spot[k, 3]
-                dy = (gy * size + size / 2 + cy - spot[k, 1]) / spot[k, 4]
-                if style == 0:                  # flames reach upwards and narrow
-                    if dy < 0:
-                        dy /= 1.9
-                    f = 1 - dx * dx * (1 + 2.2 * max(0.0, -dy)) - dy * dy
-                elif style == 1:
-                    f = 1 - dx * dx - dy * dy
-                else:                           # solid things fill square blocks
-                    f = 1.25 - dx ** 4 - dy ** 4
-                total += min(1.0, max(0.0, f)) * spot[k, 2]
-            if style == 0:
-                total *= (.4 + .8 * swirl[(gx * 5 + int(cx)) % n, (gy * 5 + t * 2) % n]
-                          + .7 * swirl[(gx * 11 + 17) % n, (gy * 9 + t * 5) % n])
-            extra = 0
-            if style == 2:                      # every cube has its own shade
-                extra = int((speck[gx % 64, gy % 64] - .5) * 44)
-            elif style == 1:                    # light rippling from cube to cube
-                extra = int((math.sin(gx * .9 + t * .12) + math.sin(gy * 1.3 - t * .08 + gx * .4)) * 13)
-            for q in range(len(table)):
-                if total > table[q, 0]:
-                    alpha[i, j] = int(table[q, 4])
-                    for m in range(3):
-                        color[i, j, m] = int(table[q, 1 + m]) + extra
-    return color, alpha
-
-
 def paint_cubes(s, spots, size, palette, t, kind, outline=None):
     """Draw one clump as a body built from cubes.
 
@@ -533,7 +576,7 @@ def paint_cubes(s, spots, size, palette, t, kind, outline=None):
     if c <= a or d <= b:
         return
     style = 0 if kind == "fire" else 1 if kind == "soft" else 2
-    color, alpha = cube_colors(spot, float(cx), float(cy), size, a, b, c, d, style, t, SWIRL, SPECK, shades(palette))
+    color, alpha = sim.cube_colors(spot, float(cx), float(cy), size, a, b, c, d, style, t, SWIRL, SPECK, shades(palette))
     there = alpha > 0
     if not there.any():
         return
@@ -1390,17 +1433,10 @@ class ScreenInfo(ctypes.Structure):
 
 class Game:
     def __init__(self):
-        try:                                    # use the screen's real pixels on Windows
-            ctypes.windll.shcore.SetProcessDpiAwareness(2)
-        except (AttributeError, OSError):
-            pass
-        pygame.init()
-        audio.start()
-        pygame.display.set_caption("Primal Arena")
-        info = pygame.display.Info()
-        k = max(1.0, int(2 * min((info.current_w - 60) / W, (info.current_h - 100) / H)) / 2)
-        self.size = (int(W * k), int(H * k))
-        self.window = pygame.display.set_mode(self.size, pygame.RESIZABLE)
+        self.window = open_window()
+        self.size = self.window.get_size()
+        if not audio.ok:
+            audio.start()
         self.frame = Window.from_display_module()       # must be kept: dropping it closes the window
         self.before = self.frame.position, self.frame.size      # where to return to after fullscreen
         self.view = pygame.Surface((W, H))
@@ -1410,7 +1446,6 @@ class Game:
         self.backs = Backdrops()
         self.view.blit(self.backs[0], (0, 0))
         text(self.view, "Primal Arena", W // 2, 110, GOLD, 5, "center")
-        text(self.view, "Getting ready. The first start can take a minute.", W // 2, 170, WHITE, 1, "center")
         self.show()
         pygame.event.pump()
         try:
@@ -1427,8 +1462,6 @@ class Game:
         self.label, self.games, self.results, self.champion = "", [], [], None
         self.demo = Match((0, 2), (self.last, self.last), self.brains)
         self.demo.update()
-        for _ in range(60):                     # makes sure everything is compiled
-            self.demo.update()
 
     # -- helpers
     def age(self, stage):
@@ -1988,13 +2021,23 @@ class Game:
             self.label_button("Main menu", W // 2, 170, pygame.K_RETURN)
 
     def run(self):
+        """60 steps a second. A slow computer draws fewer pictures, but the fight keeps its speed."""
+        due, skipped = time.perf_counter(), 0
         while self.running:
             self.events()
             self.update()
+            due += 1 / 60
+            late = time.perf_counter() - due
+            if late > .25:                      # far behind (a window was dragged, say): don't rush to catch up
+                due += late
+            elif late > 0 and skipped < 3:
+                skipped += 1
+                continue
+            skipped = 0
             pygame.mouse.set_visible(self.screen != "fight" or not self.playing() or self.paused)
             self.draw()
             self.show()
-            self.clock.tick(60)
+            time.sleep(max(0.0, due - time.perf_counter()))
         pygame.quit()
 
 

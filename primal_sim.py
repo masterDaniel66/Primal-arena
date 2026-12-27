@@ -12,11 +12,16 @@ two teams; any others are extra humans standing with one of them.
   E  events for drawing and sound     EC how many events
 """
 
+import hashlib
 import math
 import os
+import pickle
+import sys
 
+import numba
 import numpy as np
-from numba import njit, prange
+from numba import njit, prange, types
+from numba.core.registry import cpu_target
 
 W, H = 640, 360
 GROUND = 296.0
@@ -57,8 +62,81 @@ EXTRA = 20                      # weapons, blocking, and who else is around
 OBS = 45 + 13 + NEAR * SEEN + EXTRA
 
 
+# --------------------------------------------------------------- machine code
+# Every rule is translated exactly once, for these kinds of values. (Left alone, Numba
+# makes a new copy for each mix of whole and decimal numbers: ten times the work.)
+ROW, ROWS = types.float32[::1], types.float32[:, ::1]
+WHOLES = types.int64[::1]
+SHAPES = {name: kind for names, kind in (
+    ("F B E", ROWS), ("T M dealt f o out", ROW), ("EC choice", WHOLES), ("pierce jump", types.boolean),
+    ("i j el kind first last power frame", types.int64)) for name in names.split()}
+RULES = []                      # everything a single fight needs, simplest first
+
+
+def rule(**special):
+    """Mark a function for translation. Arguments are decimal numbers unless listed above."""
+    def keep(function):
+        names = function.__code__.co_varnames[:function.__code__.co_argcount]
+        fast = njit(cache=True, error_model="numpy")(function)
+        RULES.append((fast, tuple(special.get(name, SHAPES.get(name, types.float64)) for name in names)))
+        return fast
+    return keep
+
+
+CODE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "primal_code.bin")
+
+
+def code_label():
+    """Ready-made machine code only fits the exact same rules, Python and Numba."""
+    with open(os.path.abspath(__file__), "rb") as file:
+        text = file.read().replace(b"\r\n", b"\n")
+    return hashlib.sha256(text).hexdigest(), sys.version_info[:2], sys.platform, numba.__version__
+
+
+# noinspection PyProtectedMember,PyBroadException
+def ready_made(save=False):
+    """Hand Numba the machine code that came with the game, or save it for others (save=True).
+
+    Numba keeps its translations in a cache on each computer; this fills that cache.
+    If anything doesn't fit, nothing is lost: the rules are simply translated here.
+    """
+    try:
+        target = cpu_target.target_context.codegen()
+        slots = [(fast._cache._cache_file, fast._cache._index_key(kinds, target)) for fast, kinds in RULES]
+        if save:
+            packed = pickle.dumps([(key, store.load(key)) for store, key in slots])
+            with open(CODE_FILE, "wb") as file:
+                file.write(pickle.dumps((code_label(), packed)))
+            return True
+        if all(store.load(key) is not None for store, key in slots) or not os.path.exists(CODE_FILE):
+            return False
+        with open(CODE_FILE, "rb") as file:
+            label, packed = pickle.loads(file.read())
+        if label != code_label():
+            return False
+        for (store, key), (made_for, code) in zip(slots, pickle.loads(packed)):
+            if key != made_for or code is None:
+                return False
+            store.save(key, code)
+        return True
+    except Exception:
+        return False
+
+
+def prepare(progress=None):
+    """Translate the rules, or load them if this computer did it before. Safe to call again."""
+    if not RULES[0][0].signatures:
+        ready_made()
+    for n, (fast, kinds) in enumerate(RULES):
+        if not fast.signatures:
+            fast.compile(kinds)
+            fast.disable_compile()
+        if progress:
+            progress((n + 1) / len(RULES))
+
+
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def event(E, EC, t, x, y, a, b):
     if EC[0] < ME:
         e = E[EC[0]]
@@ -67,7 +145,7 @@ def event(E, EC, t, x, y, a, b):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def spawn(B, kind, own, x, y, vx, vy, r, life):
     """Uses a free slot, or replaces the thing closest to disappearing."""
     best, low = 0, 1e9
@@ -85,13 +163,13 @@ def spawn(B, kind, own, x, y, vx, vy, r, life):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def alive(F, i):
     return F[i, HP] > 0
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def nearest(F, team, x, y):
     """The closest living fighter who is not in this team."""
     best, low = 1 - int(team), 1e9
@@ -104,24 +182,24 @@ def nearest(F, team, x, y):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def foe_of(F, i):
     return nearest(F, F[i, TEAM], F[i, X], F[i, Y])
 
 
-@njit(cache=True)
+@rule()
 def kind_of(el, weapon):
     """Row in the balance table."""
     return int(el) if el < 4 else 4 + int(weapon)
 
 
-@njit(cache=True)
+@rule()
 def column(x):
     return min(NC - 1, max(0, int(x) // COL))
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def dig(T, x, depth):
     """Take ground away around x. Returns the old surface, or -1 if it can't."""
     c = column(x)
@@ -135,8 +213,8 @@ def dig(T, x, depth):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
-def damage(F, i, amount, E, EC, dealt, pierce=False):
+@rule()
+def damage(F, i, amount, E, EC, dealt, pierce):
     f = F[i]
     if amount <= 0 or f[HP] <= 0 or f[SAFE] > 0:
         return
@@ -157,7 +235,7 @@ def damage(F, i, amount, E, EC, dealt, pierce=False):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def shatter(B, j, E, EC):
     b = B[j]
     if b[KIND] == K_ICE:
@@ -176,7 +254,7 @@ def shatter(B, j, E, EC):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def explode(F, B, j, E, EC):
     """A fireball bursts: flames fly out and the blast pushes everything away."""
     x, y, own = B[j, BX], B[j, BY], B[j, OWN]
@@ -207,7 +285,7 @@ def explode(F, B, j, E, EC):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def lightning(F, B, T, i, hx, hy, ax, ay, E, EC, dealt):
     """A straight bolt. If it touches water it spreads through the puddle."""
     x, y, hit_water, done = hx, hy, -1, False
@@ -219,7 +297,7 @@ def lightning(F, B, T, i, hx, hy, ax, ay, E, EC, dealt):
         for e in range(F.shape[0]):
             foe = F[e]
             if foe[HP] > 0 and foe[TEAM] != F[i, TEAM] and abs(x - foe[X]) < 11 and foe[Y] - 38 < y < foe[Y] + 3:
-                damage(F, e, 25 * (1 + .4 * foe[WET]), E, EC, dealt)    # worse when wet
+                damage(F, e, 25 * (1 + .4 * foe[WET]), E, EC, dealt, False)    # worse when wet
                 foe[VX] += ax * 2.6
                 foe[VY] += -1.2
                 done = True
@@ -261,7 +339,7 @@ def lightning(F, B, T, i, hx, hy, ax, ay, E, EC, dealt):
                     and foe[Y] - 46 < p[BY] < foe[Y] + 14:
                 shocked[e] = 1
                 event(E, EC, EV_BOLT, p[BX], p[BY], foe[X], foe[Y] - 18)
-                damage(F, e, 21, E, EC, dealt)
+                damage(F, e, 21, E, EC, dealt, False)
         for j in range(MB):
             if not seen[j] and B[j, KIND] == K_WATER:
                 if (B[j, BX] - p[BX]) ** 2 + (B[j, BY] - p[BY]) ** 2 < 26 * 26:
@@ -272,7 +350,7 @@ def lightning(F, B, T, i, hx, hy, ax, ay, E, EC, dealt):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def hold(B, i, first, last, x, y, reach):
     """Keep every loose thing of these kinds floating around a point. Returns how many are there."""
     count = 0
@@ -304,7 +382,7 @@ def hold(B, i, first, last, x, y, reach):
     return count
 
 
-@njit(cache=True)
+@rule(b=ROW)
 def converge(b, x, y, ax, ay, far):
     """Direction from a floating thing to the spot its owner aims at."""
     far = far if far > 0 else 150.0
@@ -314,7 +392,7 @@ def converge(b, x, y, ax, ay, far):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def throw(f, B, i, first, last, x, y, push):
     """Launch what was being held."""
     ax, ay = f[AX], f[AY]
@@ -330,7 +408,7 @@ def throw(f, B, i, first, last, x, y, push):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def place(B, i):
     """Let go: held things stay floating where they are for a while."""
     for j in range(MB):
@@ -343,7 +421,7 @@ def place(B, i):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def swing(F, B, i, reach, wide, hurt, push, lift, E, EC, dealt):
     """Hit everyone within reach whose direction is close enough to the aim."""
     f = F[i]
@@ -356,7 +434,7 @@ def swing(F, B, i, reach, wide, hurt, push, lift, E, EC, dealt):
         dx, dy = g[X] - x, max(g[Y] - 32, min(g[Y] - 4, y)) - y
         d = math.sqrt(dx * dx + dy * dy) + .01
         if d < reach + 9 and (d < 13 or (dx * ax + dy * ay) / d > wide):
-            damage(F, e, hurt, E, EC, dealt)
+            damage(F, e, hurt, E, EC, dealt, False)
             if g[SAFE] <= 0:
                 k = push * (.4 if g[GUARD] > 0 else 1)
                 g[VX] += (ax if wide > -1 else dx / d) * k
@@ -376,7 +454,7 @@ def swing(F, B, i, reach, wide, hurt, push, lift, E, EC, dealt):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def shoot(B, f, kind, angle, speed, size, heat):
     """An arrow or bolt. How hard it hits depends on its speed and size."""
     a = math.atan2(f[AY], f[AX]) + angle
@@ -386,7 +464,7 @@ def shoot(B, f, kind, angle, speed, size, heat):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def use_weapon(F, B, i, power, E, EC, dealt):
     """Everything a human without powers can do."""
     f = F[i]
@@ -455,7 +533,7 @@ def use_weapon(F, B, i, power, E, EC, dealt):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def use_power(F, B, T, i, el, power, frame, E, EC, dealt):
     f = F[i]
     if el == HUMAN:
@@ -742,14 +820,14 @@ def use_power(F, B, T, i, el, power, frame, E, EC, dealt):
                 dx, dy = foe[X] - f[X], foe[Y] - f[Y]
                 d = math.sqrt(dx * dx + dy * dy) + 1
                 if foe[HP] > 0 and foe[TEAM] != f[TEAM] and d < 88:
-                    damage(F, e, 14 * (1 - d / 140), E, EC, dealt)
+                    damage(F, e, 14 * (1 - d / 140), E, EC, dealt, False)
                     foe[VX] += dx / d * 4.2
                     foe[VY] -= 2.2
             event(E, EC, EV_CLAP, f[X], f[Y] - 18, i, 0)
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def move_fighter(F, T, i, walk, jump):
     f = F[i]
     slow = 1 - .55 * f[CHILL]
@@ -801,7 +879,7 @@ def move_fighter(F, T, i, walk, jump):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def move_stuff(F, B, T, E, EC, dealt):
     for j in range(MB):
         b = B[j]
@@ -846,7 +924,7 @@ def move_stuff(F, B, T, E, EC, dealt):
                     F[i, VX] = F[i, VX] * .97 + dx / d * .16 - dy / d * .22
                     F[i, VY] = F[i, VY] * .97 + dy / d * .16 + dx / d * .22 - .16
                     if int(b[LIFE]) % 8 == 0:
-                        damage(F, i, 1.6, E, EC, dealt)
+                        damage(F, i, 1.6, E, EC, dealt, False)
             if b[LIFE] <= 0:
                 b[KIND] = 0
             continue
@@ -866,7 +944,7 @@ def move_stuff(F, B, T, E, EC, dealt):
                     o[BVX] += b[BVX] * .15
             for i in range(F.shape[0]):
                 if alive(F, i) and F[i, TEAM] != b[OWN] and abs(b[BX] - F[i, X]) < 13 and abs(F[i, Y] - T[c]) < 15:
-                    damage(F, i, 13, E, EC, dealt)
+                    damage(F, i, 13, E, EC, dealt, False)
                     F[i, VX] += b[BVX] * .5
                     F[i, VY], F[i, GRND] = -4.4, 0
                     event(E, EC, EV_BREAK, b[BX], b[BY] - 6, 1, b[R])
@@ -965,7 +1043,7 @@ def move_stuff(F, B, T, E, EC, dealt):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def stuff_meets_stuff(B, E, EC):
     """Fire melts ice, water puts out fire, rocks crack, wind pushes everything."""
     for i in range(MB):
@@ -1140,7 +1218,7 @@ def stuff_meets_stuff(B, E, EC):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def stuff_meets_fighter(F, B, i, E, EC, dealt):
     f = F[i]
     if f[SAFE] > 0:
@@ -1165,21 +1243,21 @@ def stuff_meets_fighter(F, B, i, E, EC, dealt):
             f[BURN] *= .8                       # water puts you out, and wading is slow
             f[VX] *= .985
             if not mine and b[HIT] == 0:
-                damage(F, i, rel * .32, E, EC, dealt)
+                damage(F, i, rel * .32, E, EC, dealt, False)
                 f[VX] += b[BVX] * .12
                 f[VY] += b[BVY] * .1
                 b[BVX] *= .35
                 b[HIT] = 14
         elif k == K_FIRE:
             if not mine:
-                damage(F, i, .62 * b[R], E, EC, dealt)      # bigger flames hurt more
+                damage(F, i, .62 * b[R], E, EC, dealt, False)      # bigger flames hurt more
                 f[VX] += b[BVX] * .05
                 f[CHILL] = max(0, f[CHILL] - .1)
                 f[BURN] = min(1, f[BURN] + .14 * (1 - .8 * f[WET]))
                 b[KIND] = 0
         elif k == K_HOT:
             if not mine:
-                damage(F, i, 12, E, EC, dealt)
+                damage(F, i, 12, E, EC, dealt, False)
                 f[VX] += b[BVX] * .28
                 f[VY] += b[BVY] * .2 - .8
                 f[BURN] = min(1, f[BURN] + .5 * (1 - .8 * f[WET]))
@@ -1202,7 +1280,7 @@ def stuff_meets_fighter(F, B, i, E, EC, dealt):
                 b[KIND] = 0
         elif k == K_BLADE:
             if not mine:
-                damage(F, i, 9, E, EC, dealt)
+                damage(F, i, 9, E, EC, dealt, False)
                 f[VX] += b[BVX] * .2
                 f[VY] += b[BVY] * .12 - .6
                 b[KIND] = 0
@@ -1211,14 +1289,14 @@ def stuff_meets_fighter(F, B, i, E, EC, dealt):
                 f[VX] += b[BVX] * .011
                 f[VY] += b[BVY] * .011 - .014
                 if b[HIT] == 0:
-                    damage(F, i, 1.6, E, EC, dealt)
+                    damage(F, i, 1.6, E, EC, dealt, False)
                     b[HIT] = 40
         else:                                   # ice and rock are solid
             if not mine and b[HIT] == 0 and rel > 2.2:
                 if k == K_ROCK:
-                    damage(F, i, min(20, (rel - 1.6) * b[R] * .18), E, EC, dealt)
+                    damage(F, i, min(20, (rel - 1.6) * b[R] * .18), E, EC, dealt, False)
                 else:
-                    damage(F, i, min(16, (rel - 1.2) * b[R] * .2), E, EC, dealt)
+                    damage(F, i, min(16, (rel - 1.2) * b[R] * .2), E, EC, dealt, False)
                     f[CHILL] = min(1, f[CHILL] + .3)
                 push = min(.55, b[R] * b[R] / 190)
                 f[VX] += rvx * push
@@ -1253,7 +1331,7 @@ def stuff_meets_fighter(F, B, i, E, EC, dealt):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule(el=WHOLES, act=ROWS)
 def frame_step(F, B, T, M, el, act, E, EC, dealt):
     frame = int(M[0])
     first = 1 if np.random.random() < .5 else 0  # nobody always gets to act first
@@ -1283,7 +1361,7 @@ def frame_step(F, B, T, M, el, act, E, EC, dealt):
             f[VX] += max(-.5, min(.5, (x - f[X]) * .012)) - f[VX] * .1
             f[VY] += max(-.55, min(.45, (y - f[Y]) * .015)) - f[VY] * .1 - .2
             f[GRND] = 0
-            damage(F, i, .22, E, EC, dealt)
+            damage(F, i, .22, E, EC, dealt, False)
         move_fighter(F, T, i, act[i, 0] if free else 0, act[i, 1] > 0 and free)
     for i in range(many):
         for j in range(i):
@@ -1301,7 +1379,7 @@ def frame_step(F, B, T, M, el, act, E, EC, dealt):
             continue
         stuff_meets_fighter(F, B, i, E, EC, dealt)
         if F[i, BURN] > .06 and frame % 6 == 0:
-            damage(F, i, .55 * F[i, BURN], E, EC, dealt)
+            damage(F, i, .55 * F[i, BURN], E, EC, dealt, False)
         if F[i, Y] > H + 30 and F[i, HP] > 0:    # knocked off the island
             dealt[1 - int(F[i, TEAM])] += F[i, HP]
             F[i, HP] = 0
@@ -1325,7 +1403,7 @@ def frame_step(F, B, T, M, el, act, E, EC, dealt):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def reset_one(F, B, T, M):
     B[:] = 0
     M[:3] = 0
@@ -1349,7 +1427,7 @@ def reset_one(F, B, T, M):
 
 # ---------------------------------------------------------- senses and actions
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule(el=WHOLES)
 def sense_one(F, B, T, M, el, i, o):
     """What one fighter knows. Mirrored so that the foe is always to the right."""
     o[:] = 0
@@ -1443,7 +1521,7 @@ def sense_one(F, B, T, M, el, i, o):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule()
 def decode_one(F, i, choice, out):
     """Turn the network's choices into controls. Aim is relative to the foe."""
     f, g = F[i], F[foe_of(F, i)]
@@ -1472,7 +1550,7 @@ def decode_one(F, i, choice, out):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule(el=WHOLES)
 def script_one(F, el, i, out):
     """A simple handwritten fighter, used only to measure the learned ones."""
     f, g = F[i], F[foe_of(F, i)]
@@ -1553,10 +1631,50 @@ def reset_all(F, B, T, M):
 
 
 # noinspection PyPep8Naming
-@njit(cache=True)
+@rule(el=WHOLES, act=ROWS)
 def play_frame(F, B, T, M, el, act, E, EC, dealt):
     EC[0] = 0
     frame_step(F, B, T, M, el, act, E, EC, dealt)
+
+
+# ------------------------------------------------------------- drawing help
+@rule(spot=ROWS, size=types.int64, a=types.int64, b=types.int64, c=types.int64, d=types.int64, style=types.int64,
+      t=types.int64, swirl=ROWS, speck=ROWS, table=ROWS)
+def cube_colors(spot, cx, cy, size, a, b, c, d, style, t, swirl, speck, table):
+    """Work out the colour and solidity of every cube of one clump."""
+    color, alpha = np.zeros((c - a, d - b, 3), np.int16), np.zeros((c - a, d - b), np.uint8)
+    n = len(swirl)
+    for i in range(c - a):
+        gx = a + i
+        for j in range(d - b):
+            gy = b + j
+            total = 0.0
+            for k in range(len(spot)):
+                dx = (gx * size + size / 2 + cx - spot[k, 0]) / spot[k, 3]
+                dy = (gy * size + size / 2 + cy - spot[k, 1]) / spot[k, 4]
+                if style == 0:                  # flames reach upwards and narrow
+                    if dy < 0:
+                        dy /= 1.9
+                    f = 1 - dx * dx * (1 + 2.2 * max(0.0, -dy)) - dy * dy
+                elif style == 1:
+                    f = 1 - dx * dx - dy * dy
+                else:                           # solid things fill square blocks
+                    f = 1.25 - dx ** 4 - dy ** 4
+                total += min(1.0, max(0.0, f)) * spot[k, 2]
+            if style == 0:
+                total *= (.4 + .8 * swirl[(gx * 5 + int(cx)) % n, (gy * 5 + t * 2) % n]
+                          + .7 * swirl[(gx * 11 + 17) % n, (gy * 9 + t * 5) % n])
+            extra = 0
+            if style == 2:                      # every cube has its own shade
+                extra = int((speck[gx % 64, gy % 64] - .5) * 44)
+            elif style == 1:                    # light rippling from cube to cube
+                extra = int((math.sin(gx * .9 + t * .12) + math.sin(gy * 1.3 - t * .08 + gx * .4)) * 13)
+            for q in range(len(table)):
+                if total > table[q, 0]:
+                    alpha[i, j] = int(table[q, 4])
+                    for m in range(3):
+                        color[i, j, m] = int(table[q, 1 + m]) + extra
+    return color, alpha
 
 
 class Fights:
@@ -1576,9 +1694,10 @@ class Fights:
         self.done = np.zeros(n, np.uint8)
         self.win = np.zeros(n, np.int64)
         self.scripted = np.zeros((n, places), np.uint8)
+        prepare()
         self.F[:, 1, TEAM] = 1
         self.F[:, :2, TOP] = MAX_HP
-        reset_all(self.F, self.B, self.T, self.M)
+        self.restart()
 
     def balance(self, edge):
         """edge[a, b]: how much of a's hits fighter kind b takes."""
@@ -1586,9 +1705,17 @@ class Fights:
 
     def restart(self):
         """Call this after changing who fights."""
+        if len(self.F) == 1:                    # a single fight doesn't need the code for thousands
+            reset_one(self.F[0], self.B[0], self.T[0], self.M[0])
+            self.M[0, 0] = 0
+            return
         reset_all(self.F, self.B, self.T, self.M)
 
     def sense(self):
+        if len(self.F) == 1:
+            for i in range(self.F.shape[1]):
+                sense_one(self.F[0], self.B[0], self.T[0], self.M[0], self.el[0], i, self.obs[0, i])
+            return self.obs
         sense_all(self.F, self.B, self.T, self.M, self.el, self.obs)
         return self.obs
 
