@@ -34,17 +34,23 @@ DECIDE = 6                      # the AI picks a new action every 6 frames
 
 WATER, EARTH, FIRE, AIR = 0, 1, 2, 3
 HUMAN = 7                       # someone without powers, who fights with a weapon
+HUMAN_HP = (160.0, 88.0, 62.0, 50.0, 44.0)      # health of each human when there are 1 to 5 on a side
+HUMAN_HIT = .85                 # humans also deal less damage than fighters with powers
 SPEAR, BOW, SWORD, CROSSBOW = 0, 1, 2, 3
 NAMES = ("Maris", "Torv", "Cinder", "Ilo")
 PLACES = 10                     # most fighters in one fight: five on each side
 KINDS = 8                       # four elements, then the human with each weapon
+# the state of a fight: frame, finished, winner, the balance table, share of hits each side takes, last frame
+TAKES = 3 + KINDS * KINDS
+LIMIT = TAKES + 2
 
 # fighter fields
 (X, Y, VX, VY, HP, FOC, FLASK, GRND, CHILL, CD, CHG, AX, AY, HURT, ACT, FACE, ARMOR,
- BURN, WET, GRIP, REACH, TEAM, WEAPON, TOP, GUARD, SAFE, SWING, MOVE, TOUGH) = range(29)
+ BURN, WET, GRIP, REACH, TEAM, WEAPON, TOP, GUARD, SAFE, SWING, MOVE, TOUGH, SIZE) = range(30)
 # REACH: how far away a person holds things   TOP: full health, 0 for an empty place
 # GUARD: blocking   SAFE: rolling, can't be hit   SWING, MOVE: attack being shown   TOUGH: share of a hit it takes
-NF = 29
+# SIZE: 1, or more for a boss
+NF = 30
 # loose stuff fields
 KIND, OWN, BX, BY, BVX, BVY, R, LIFE, HEAT, ANG, HIT, HELD, PIN = range(13)
 NB, MB = 13, 72
@@ -231,7 +237,7 @@ def damage(F, i, amount, E, EC, dealt, pierce):
     dealt[1 - int(f[TEAM])] += amount
     if amount > .6:
         f[HURT] = 10
-    event(E, EC, EV_DMG, f[X], f[Y] - 38, amount, i)
+    event(E, EC, EV_DMG, f[X], f[Y] - 38 * f[SIZE], amount, i)
 
 
 # noinspection PyPep8Naming
@@ -296,7 +302,7 @@ def lightning(F, B, T, i, hx, hy, ax, ay, E, EC, dealt):
             break
         for e in range(F.shape[0]):
             foe = F[e]
-            if foe[HP] > 0 and foe[TEAM] != F[i, TEAM] and abs(x - foe[X]) < 11 and foe[Y] - 38 < y < foe[Y] + 3:
+            if foe[HP] > 0 and foe[TEAM] != F[i, TEAM] and abs(x - foe[X]) < 11 * foe[SIZE] and foe[Y] - 38 * foe[SIZE] < y < foe[Y] + 3:
                 damage(F, e, 25 * (1 + .4 * foe[WET]), E, EC, dealt, False)    # worse when wet
                 foe[VX] += ax * 2.6
                 foe[VY] += -1.2
@@ -431,9 +437,9 @@ def swing(F, B, i, reach, wide, hurt, push, lift, E, EC, dealt):
         g = F[e]
         if g[HP] <= 0 or g[TEAM] == f[TEAM]:
             continue
-        dx, dy = g[X] - x, max(g[Y] - 32, min(g[Y] - 4, y)) - y
+        dx, dy = g[X] - x, max(g[Y] - 32 * g[SIZE], min(g[Y] - 4, y)) - y
         d = math.sqrt(dx * dx + dy * dy) + .01
-        if d < reach + 9 and (d < 13 or (dx * ax + dy * ay) / d > wide):
+        if d < reach + 9 * g[SIZE] and (d < 13 or (dx * ax + dy * ay) / d > wide):
             damage(F, e, hurt, E, EC, dealt, False)
             if g[SAFE] <= 0:
                 k = push * (.4 if g[GUARD] > 0 else 1)
@@ -458,7 +464,8 @@ def swing(F, B, i, reach, wide, hurt, push, lift, E, EC, dealt):
 def shoot(B, f, kind, angle, speed, size, heat):
     """An arrow or bolt. How hard it hits depends on its speed and size."""
     a = math.atan2(f[AY], f[AX]) + angle
-    j = spawn(B, kind, f[TEAM], f[X] + f[AX] * 14, f[Y] - 21 + f[AY] * 14, math.cos(a) * speed, math.sin(a) * speed, size, 240)
+    # it starts close to the body, or it would jump past someone standing right there
+    j = spawn(B, kind, f[TEAM], f[X] + f[AX] * 2, f[Y] - 21 + f[AY] * 2, math.cos(a) * speed, math.sin(a) * speed, size, 240)
     B[j, HEAT], B[j, ANG] = heat, a
     f[SWING] = 12
 
@@ -582,7 +589,7 @@ def use_power(F, B, T, i, el, power, frame, E, EC, dealt):
             for j in range(MB):
                 b = B[j]
                 if b[KIND] == K_WATER and (b[BX] - f[X]) ** 2 + (b[BY] - f[Y] + 18) ** 2 < 130 ** 2:
-                    b[KIND], b[R], b[LIFE], b[OWN], b[HEAT] = K_ICE, 5.5, 300, i, 0
+                    b[KIND], b[R], b[LIFE], b[OWN], b[HEAT] = K_ICE, 5.5 * min(1, b[R] / 4), 300, i, 0
             if f[FLASK] > .15:
                 f[FLASK] -= .12
                 for k in range(3):              # a small wall of ice in front
@@ -701,8 +708,10 @@ def use_power(F, B, T, i, el, power, frame, E, EC, dealt):
         elif power == P_PULL and f[FOC] > 2:
             f[FOC] -= .3                        # flames gather into a ball in the air
             n = hold(B, i, K_FIRE, K_FIRE, px, py, 110 + f[REACH]) + hold(B, i, K_HOT, K_HOT, px, py, 110 + f[REACH])
-            if n < 10 and frame % 5 == 0:
-                f[FOC] -= 1.8
+            if f[REACH] > 0:                    # a person's flames start at the hand, not on top of the foe
+                px, py = hx, hy
+            if n < 10 and frame % (8 if f[REACH] > 0 else 5) == 0 and f[FOC] > 8:
+                f[FOC] -= 7 if f[REACH] > 0 else 1.8
                 spawn(B, K_FIRE, i, px + rnd() * 8 - 4, py + rnd() * 8 - 4, 0, 0, 5, 44)
                 event(E, EC, EV_CAST, hx, hy, FIRE, power)
         elif power == P_SHAPE and f[CD] <= 0 and f[FOC] > 15:
@@ -775,7 +784,10 @@ def use_power(F, B, T, i, el, power, frame, E, EC, dealt):
                 if b[KIND] and b[KIND] != K_VORTEX and b[KIND] != K_QUAKE and b[OWN] != i:
                     dx, dy = b[BX] - f[X], b[BY] - f[Y] + 18
                     d = math.sqrt(dx * dx + dy * dy) + .01
-                    if d < 42:
+                    if d < 42 and b[KIND] >= K_ARROW:       # too fast to turn around: only slowed down
+                        b[BVX] = b[BVX] * .93 + dx / d * .8
+                        b[BVY] = b[BVY] * .93 + dy / d * .8
+                    elif d < 42:
                         b[BVX] = b[BVX] * .6 + dx / d * 2.4
                         b[BVY] = b[BVY] * .6 + dy / d * 2.4
                         if d < 34:
@@ -911,7 +923,10 @@ def move_stuff(F, B, T, E, EC, dealt):
                     continue
                 dx, dy = b[BX] - o[BX], b[BY] - o[BY]
                 d = math.sqrt(dx * dx + dy * dy) + .01
-                if d < 62:
+                if d < 62 and o[KIND] >= K_ARROW:           # arrows only bend a little, and stay whose they are
+                    o[BVX] += dx / d * .1
+                    o[BVY] += dy / d * .1
+                elif d < 62:
                     o[BVX] = o[BVX] * .96 + dx / d * .22 - dy / d * .34
                     o[BVY] = o[BVY] * .96 + dy / d * .22 + dx / d * .34 - .2
                     o[OWN] = b[OWN]
@@ -1109,20 +1124,23 @@ def stuff_meets_stuff(B, E, EC):
                     if q[HEAT] == 0:            # an arrow through fire starts to burn
                         q[HEAT] = 1
                 elif kp == K_WATER:
-                    q[BVX] *= .97
+                    q[BVX] *= .998
                     if q[HEAT] == 1:
                         q[HEAT] = 0
                 elif p[OWN] != q[OWN]:
                     if kp == K_PUFF:
-                        q[BVX] += p[BVX] * .07
-                        q[BVY] += p[BVY] * .07
+                        q[BVX] += p[BVX] * .03
+                        q[BVY] += p[BVY] * .03
                     elif kp == K_BLADE:
                         q[KIND] = 0
                     else:
-                        if kp == K_ICE or q[HEAT] == 2 and kp == K_ROCK:
-                            shatter(B, pi, E, EC)
+                        shatter(B, pi, E, EC)   # breaks through ice and rock, but gets slower each time
                         if q[HEAT] != 2:
-                            q[KIND] = 0
+                            keep = .96 if kp == K_ICE else .88
+                            q[BVX] *= keep
+                            q[BVY] *= keep
+                            if q[BVX] ** 2 + q[BVY] ** 2 < 16:
+                                q[KIND] = 0
                 if a[KIND] == 0:
                     break
                 continue
@@ -1218,6 +1236,25 @@ def stuff_meets_stuff(B, E, EC):
 
 
 # noinspection PyPep8Naming
+@rule(b=ROW)
+def wear(b, hurt, E, EC):
+    """Hurting someone uses an element up: it shrinks with the damage it does, and in the end it is gone."""
+    k = b[KIND]
+    if k == K_PUFF:
+        b[HEAT] += 1                            # wind keeps growing, so it counts its hits instead
+        if b[HEAT] >= 3:
+            b[KIND] = 0
+        return
+    b[R] -= hurt * (.45 if k == K_WATER else .12 if k == K_IRON else .35)
+    if b[R] < (2.3 if k == K_WATER else 2.8 if k == K_IRON else 4):
+        if k == K_WATER:
+            event(E, EC, EV_SPLASH, b[BX], b[BY], 3, 0)
+        else:
+            event(E, EC, EV_BREAK, b[BX], b[BY], 1, b[R])
+        b[KIND] = 0
+
+
+# noinspection PyPep8Naming
 @rule()
 def stuff_meets_fighter(F, B, i, E, EC, dealt):
     f = F[i]
@@ -1229,8 +1266,8 @@ def stuff_meets_fighter(F, B, i, E, EC, dealt):
         k = b[KIND]
         if k == 0 or k == K_VORTEX or k == K_QUAKE or k >= K_ARROW and b[HEAT] == 3:
             continue
-        cx = max(f[X] - 7, min(f[X] + 7, b[BX]))
-        cy = max(f[Y] - 34, min(f[Y], b[BY]))
+        cx = max(f[X] - 7 * f[SIZE], min(f[X] + 7 * f[SIZE], b[BX]))
+        cy = max(f[Y] - 34 * f[SIZE], min(f[Y], b[BY]))
         dx, dy = b[BX] - cx, b[BY] - cy
         d2 = dx * dx + dy * dy
         if d2 >= b[R] * b[R]:
@@ -1248,6 +1285,7 @@ def stuff_meets_fighter(F, B, i, E, EC, dealt):
                 f[VY] += b[BVY] * .1
                 b[BVX] *= .35
                 b[HIT] = 14
+                wear(b, rel * .32, E, EC)
         elif k == K_FIRE:
             if not mine:
                 damage(F, i, .62 * b[R], E, EC, dealt, False)      # bigger flames hurt more
@@ -1270,6 +1308,7 @@ def stuff_meets_fighter(F, B, i, E, EC, dealt):
                 b[BVX] *= -.2
                 b[BVY] *= .3
                 b[HIT] = 60
+                wear(b, min(11.0, rel * 1.05), E, EC)
         elif k >= K_ARROW:
             if not mine:
                 damage(F, i, rel * b[R] * .45, E, EC, dealt, b[HEAT] == 2)
@@ -1291,6 +1330,7 @@ def stuff_meets_fighter(F, B, i, E, EC, dealt):
                 if b[HIT] == 0:
                     damage(F, i, 1.6, E, EC, dealt, False)
                     b[HIT] = 40
+                    wear(b, 1.6, E, EC)
         else:                                   # ice and rock are solid
             if not mine and b[HIT] == 0 and rel > 2.2:
                 if k == K_ROCK:
@@ -1305,6 +1345,10 @@ def stuff_meets_fighter(F, B, i, E, EC, dealt):
                 b[BVX] *= .3
                 if k == K_ICE:
                     shatter(B, j, E, EC)
+                    b[R] = 3                    # only a little water is left of it
+                    continue
+                wear(b, min(20, (rel - 1.6) * b[R] * .18), E, EC)
+                if b[KIND] == 0:
                     continue
             if mine and rel > 3:
                 continue                        # your own throws pass through you
@@ -1325,7 +1369,7 @@ def stuff_meets_fighter(F, B, i, E, EC, dealt):
                 if f[VX] * nx > 0:
                     b[BVX] += f[VX] * .12
                     f[VX] *= .75
-    give = max(.6, min(1.5, f[TOUGH]))          # being knocked around is balanced like damage
+    give = max(.6, min(1.5, f[TOUGH])) / f[SIZE]        # being knocked around is balanced like damage
     f[VX] = was_x + (f[VX] - was_x) * give
     f[VY] = was_y + (f[VY] - was_y) * give
 
@@ -1343,7 +1387,7 @@ def frame_step(F, B, T, M, el, act, E, EC, dealt):
             f[ACT] = 0
             continue
         j = foe_of(F, i)
-        f[TOUGH] = M[3 + KINDS * kind_of(el[j], F[j, WEAPON]) + kind_of(el[i], f[WEAPON])]
+        f[TOUGH] = M[3 + KINDS * kind_of(el[j], F[j, WEAPON]) + kind_of(el[i], f[WEAPON])] * M[TAKES + int(f[TEAM])]
         n = math.sqrt(act[i, 2] ** 2 + act[i, 3] ** 2) + 1e-6
         f[AX], f[AY] = act[i, 2] / n, act[i, 3] / n
         f[REACH] = act[i, 5]
@@ -1397,7 +1441,7 @@ def frame_step(F, B, T, M, el, act, E, EC, dealt):
             b += F[i, HP]
             most_b += F[i, TOP]
     a, b = a / most_a, b / most_b
-    if a <= 0 or b <= 0 or M[0] >= MAX_FRAMES:
+    if a <= 0 or b <= 0 or M[0] >= M[LIMIT]:
         M[1] = 1
         M[2] = -1 if abs(a - b) < .0001 else (0 if a > b else 1)
 
@@ -1413,9 +1457,9 @@ def reset_one(F, B, T, M):
     at = (100 + np.random.random() * 90, 100 + np.random.random() * 90)
     count = np.zeros(2)
     for i in range(F.shape[0]):
-        team, weapon, top = int(F[i, TEAM]), F[i, WEAPON], F[i, TOP]
+        team, weapon, top, size = int(F[i, TEAM]), F[i, WEAPON], F[i, TOP], F[i, SIZE]
         F[i] = 0
-        F[i, TEAM], F[i, WEAPON], F[i, TOP], F[i, TOUGH] = team, weapon, top, 1
+        F[i, TEAM], F[i, WEAPON], F[i, TOP], F[i, TOUGH], F[i, SIZE] = team, weapon, top, 1, size
         if top <= 0:
             continue
         s = side * (1 if team else -1)
@@ -1442,7 +1486,7 @@ def sense_one(F, B, T, M, el, i, o):
         o[n + 1] = (GROUND - me[Y]) / 100
         o[n + 2] = me[VX] * s / 4
         o[n + 3] = me[VY] / 4
-        o[n + 4] = me[HP] / MAX_HP
+        o[n + 4] = me[HP] / max(MAX_HP, me[TOP])
         o[n + 5] = me[FOC] / MAX_FOC
         o[n + 6] = me[FLASK]
         o[n + 7] = me[GRND]
@@ -1677,6 +1721,11 @@ def cube_colors(spot, cx, cy, size, a, b, c, d, style, t, swirl, speck, table):
     return color, alpha
 
 
+def full_health(el, many=1):
+    """Humans have less than the others, and even less when they come in a group."""
+    return HUMAN_HP[many - 1] if el == HUMAN else MAX_HP
+
+
 class Fights:
     """Memory for n fights with room for a number of fighters in each."""
 
@@ -1684,7 +1733,8 @@ class Fights:
         self.F = np.zeros((n, places, NF), np.float32)
         self.B = np.zeros((n, MB, NB), np.float32)
         self.T = np.zeros((n, NC), np.float32)
-        self.M = np.ones((n, 3 + KINDS * KINDS), np.float32)
+        self.M = np.ones((n, LIMIT + 1), np.float32)
+        self.M[:, LIMIT] = MAX_FRAMES
         self.E = np.zeros((n, ME, NE), np.float32)
         self.EC = np.zeros((n, 1), np.int64)
         self.el = np.zeros((n, places), np.int64)
@@ -1695,13 +1745,15 @@ class Fights:
         self.win = np.zeros(n, np.int64)
         self.scripted = np.zeros((n, places), np.uint8)
         prepare()
-        self.F[:, 1, TEAM] = 1
+        self.F[:, 1, TEAM], self.F[..., SIZE] = 1, 1
         self.F[:, :2, TOP] = MAX_HP
         self.restart()
 
     def balance(self, edge):
         """edge[a, b]: how much of a's hits fighter kind b takes."""
-        self.M[:, 3:] = np.asarray(edge, np.float32).reshape(-1)
+        table = np.array(edge, np.float32)
+        table[4:] *= HUMAN_HIT
+        self.M[:, 3:TAKES] = table.reshape(-1)
 
     def restart(self):
         """Call this after changing who fights."""
