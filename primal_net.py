@@ -37,6 +37,48 @@ def my_address():
             return "127.0.0.1"
 
 
+LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"    # no I, L, O and U: they look like other characters
+
+
+def code_of(address):
+    """A short code for an address: 4 characters in nearly every home network, at most 7."""
+    a, b, c, d = (int(part) for part in address.split("."))
+    low = b << 16 | c << 8 | d
+    if (a, b) == (192, 168):
+        number, size = c << 8 | d, 4
+    elif a == 10 and b < 15:
+        number, size = low + (1 << 16), 4
+    elif a == 10:
+        number, size = low, 5
+    elif a == 172 and 16 <= b < 32:
+        number, size = (1 << 24) + low - (16 << 16), 5
+    else:
+        number, size = a << 24 | low, 7
+    return "".join(LETTERS[number >> 5 * k & 31] for k in reversed(range(size)))
+
+
+def address_of(code):
+    """The address behind a code. A full address like 192.168.1.20 is fine too. None if it is neither."""
+    parts = code.split(".")
+    if len(parts) == 4:
+        good = all(p.isascii() and p.isdigit() and len(p) < 4 and int(p) < 256 for p in parts)
+        return ".".join(str(int(p)) for p in parts) if good else None
+    code = code.upper().replace("O", "0").replace("I", "1").replace("L", "1")
+    if len(code) not in (4, 5, 7) or any(c not in LETTERS for c in code):
+        return None
+    number = 0
+    for c in code:
+        number = number << 5 | LETTERS.index(c)
+    if len(code) == 4:
+        number += (192 << 24 | 168 << 16) if number < 1 << 16 else (10 << 24) - (1 << 16)
+    elif len(code) == 5:
+        number += 10 << 24 if number < 1 << 24 else (172 << 24 | 16 << 16) - (1 << 24)
+    if number >= 1 << 32:
+        return None
+    address = ".".join(str(number >> k & 255) for k in (24, 16, 8, 0))
+    return address if code_of(address) == code else None
+
+
 class Link:
     """A connection to the other player that never makes the game wait."""
 
