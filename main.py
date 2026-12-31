@@ -46,7 +46,8 @@ Playing yourself
 
 While watching:  B  show what the AI is thinking     1 / 2 / 3  speed
 Every menu works with the mouse or the keyboard. Before a fight, C changes the skin
-of the left fighter and V that of the right one; every fighter has five.
+of the left fighter and V that of the right one; every fighter has four:
+two men and two women.
 Esc - back / pause      F11 - fullscreen (F too, except while you fight)      M - sound
 
 This file is enough to play: on a new computer the first start installs pygame,
@@ -71,7 +72,7 @@ import time
 import traceback
 import urllib.request
 
-VERSION = "7"                         # change it whenever the other files on GitHub change
+VERSION = "8"                         # change it whenever the other files on GitHub change
 SOURCE = "https://raw.githubusercontent.com/masterDaniel66/Primal-arena/main/"
 PARTS = ("primal_duel.py", "primal_sim.py", "primal_net.py", "primal_brains.npz", "primal_code.bin")
 EXTRA = "primal_code.bin"             # only makes the first start faster, so the game works without it
@@ -246,48 +247,57 @@ FOLK = [dict(skin=skin, hair=hair, style="short", coat=coat, trim=trim, legs=(62
                                        ((112, 76, 58), (52, 38, 34), (134, 118, 80), (90, 70, 60)),
                                        ((224, 178, 140), (146, 70, 44), (104, 88, 112), (200, 180, 130)))]
 NAMES = sim.NAMES + ("Orin", "Random", "Dummy", "Human")
-# Five skins for each fighter: name, what is worn, and the colours that differ from the usual look.
-# The story gives every chapter its own skin, so they go from bright to dark.
+
+
+def outfit(name, sex, wear, head, back, skin, hair, coat, trim, legs, alt, build=0, bare=False):
+    """One skin. wear, head and back name the parts that draw_wear, draw_head and draw_back know."""
+    return dict(name=name, woman=sex == "f", wear=wear, head=head.split(), back=back.split(), skin=skin, hair=hair, coat=coat,
+                trim=trim, legs=legs, alt=alt, build=build, bare=bare, style="outfit")
+
+
+# Four skins for each fighter, two men and two women. Colours: skin, hair, coat, trim, legs and one more.
 SKINS = {
-    sim.WATER: (("Undertow", None, {}),
-                ("Coral", "flower", dict(hair=(120, 40, 58), coat=(238, 122, 104), trim=(255, 226, 186), legs=(150, 66, 78))),
-                ("Frost", "fur", dict(hair=(214, 232, 246), coat=(126, 176, 222), trim=(246, 252, 255), legs=(72, 104, 158))),
-                ("Corsair", "patch", dict(hair=(52, 34, 34), coat=(150, 38, 48), trim=(240, 202, 104), legs=(40, 36, 48))),
-                ("Abyss", "goggles", dict(hair=(18, 58, 66), coat=(20, 34, 62), trim=(86, 246, 196), legs=(14, 22, 42)))),
-    sim.EARTH: (("Quarry", None, {}),
-                ("Miner", "lamp", dict(hair=(92, 62, 44), coat=(74, 96, 132), trim=(246, 196, 70), legs=(52, 62, 84))),
-                ("Grove", "leaves", dict(hair=(70, 98, 48), coat=(92, 126, 62), trim=(206, 186, 112), legs=(84, 62, 42))),
-                ("Dune", "wrap", dict(hair=(66, 44, 36), coat=(222, 184, 124), trim=(176, 70, 52), legs=(140, 104, 70))),
-                ("Obsidian", "cracks", dict(skin=(116, 92, 92), hair=(36, 30, 40), coat=(44, 38, 52), trim=(255, 112, 48), legs=(28, 24, 34)))),
-    sim.FIRE: (("Kiln", None, {}),
-               ("Smith", "goggles", dict(hair=(190, 62, 34), coat=(134, 88, 54), trim=(226, 190, 128), legs=(70, 52, 46))),
-               ("Blue flame", "scarf", dict(hair=(72, 156, 255), tips=(214, 244, 255), coat=(34, 46, 92), trim=(150, 226, 255), legs=(26, 32, 62))),
-               ("Wyrm", "horned", dict(hair=(214, 44, 52), coat=(46, 104, 74), trim=(236, 208, 104), legs=(30, 62, 50))),
-               ("Ash", "mask", dict(skin=(196, 176, 170), hair=(150, 146, 156), tips=(70, 66, 74), coat=(66, 62, 70), trim=(255, 118, 58), legs=(40, 38, 46)))),
-    sim.AIR: (("Kite", None, {}),
-              ("Blossom", "flower", dict(hair=(250, 180, 206), coat=(252, 236, 238), trim=(118, 184, 116), legs=(196, 128, 156))),
-              ("Sunset", "feather", dict(hair=(252, 206, 120), coat=(240, 138, 86), trim=(134, 72, 142), legs=(118, 62, 98))),
-              ("Pilot", "goggles", dict(hair=(226, 172, 96), coat=(140, 94, 60), trim=(238, 226, 200), legs=(84, 72, 62))),
-              ("Night owl", "mask", dict(hair=(64, 70, 116), coat=(40, 44, 78), trim=(170, 182, 236), legs=(26, 28, 52)))),
-    ORIN: (("Fourfold", None, {}),
-           ("Dawn", "halo", dict(hair=(150, 96, 44), coat=(246, 234, 206), trim=(240, 172, 62), legs=(178, 134, 86))),
-           ("Jade", "leaves", dict(hair=(30, 66, 54), coat=(46, 134, 104), trim=(224, 238, 176), legs=(30, 80, 68))),
-           ("Royal", "plume", dict(hair=(60, 30, 36), coat=(158, 36, 62), trim=(250, 214, 110), legs=(84, 24, 44))),
-           ("Eclipse", "stars", dict(hair=(150, 160, 196), coat=(26, 28, 48), trim=(176, 190, 226), legs=(16, 18, 32)))),
-    HUMAN: (("Villager", None, {}),
-            ("Ranger", "feather", dict(coat=(62, 104, 66), trim=(190, 150, 92), legs=(88, 68, 48))),
-            ("Raider", "horned", dict(coat=(122, 78, 52), trim=(214, 206, 196), legs=(70, 54, 46))),
-            ("Knight", "helm", dict(coat=(158, 168, 184), trim=(204, 58, 62), legs=(92, 100, 118))),
-            ("Shadow", "mask", dict(coat=(36, 36, 48), trim=(196, 52, 72), legs=(24, 24, 34))))}
-MANY = 5                                # skins per fighter
+    sim.WATER: (
+        outfit("Hunter", "m", "parka", "shaved tail paint", "tail", (150, 98, 72), (46, 34, 36), (44, 92, 160), (238, 242, 248), (38, 54, 92), (120, 200, 240)),
+        outfit("Healer", "f", "dress", "parted pearls", "loops", (168, 112, 82), (40, 32, 44), (172, 214, 236), (62, 96, 178), (96, 130, 190), (250, 246, 232), -1),
+        outfit("Bogwalker", "m", "leaves", "leafhat stubble", "", (196, 146, 104), (92, 70, 44), (84, 122, 62), (150, 178, 84), (110, 84, 56), (62, 92, 50), 1, True),
+        outfit("Captain", "f", "plates", "fringe circlet", "pony furcape", (136, 88, 66), (226, 234, 244), (34, 48, 92), (150, 214, 244), (26, 34, 62), (232, 238, 246), -1)),
+    sim.EARTH: (
+        outfit("Guard", "m", "plates", "conehat moustache", "", (206, 160, 118), (44, 36, 34), (66, 112, 70), (214, 184, 92), (94, 78, 52), (150, 138, 104), 2),
+        outfit("Jade fan", "f", "kimono", "bun fan", "bow", (232, 190, 152), (56, 34, 32), (46, 134, 96), (238, 206, 110), (34, 78, 62), (206, 92, 84), -1),
+        outfit("Champion", "m", "belt", "bald beard", "", (176, 122, 84), (58, 40, 34), (122, 88, 54), (240, 196, 74), (70, 96, 58), (190, 60, 52), 3, True),
+        outfit("Rover", "f", "wraps", "turban goggles", "scarf", (190, 138, 96), (70, 46, 36), (222, 196, 148), (166, 104, 62), (150, 116, 80), (92, 158, 166), -1)),
+    sim.FIRE: (
+        outfit("General", "m", "warplate", "topknot flamepin goatee", "cape", (232, 188, 152), (28, 24, 32), (150, 30, 38), (240, 190, 80), (54, 26, 34), (84, 18, 30), 1),
+        outfit("Dancer", "f", "dancer", "buns fringe", "ribbons", (214, 160, 120), (62, 28, 30), (226, 62, 48), (250, 206, 96), (186, 38, 44), (255, 150, 60), -1, True),
+        outfit("Trooper", "m", "plates", "warhelm", "", (224, 178, 142), (30, 26, 30), (62, 48, 56), (214, 66, 44), (42, 32, 40), (236, 222, 196), 1),
+        outfit("Priestess", "f", "robe", "parted suncrown", "long", (120, 76, 54), (196, 54, 34), (250, 234, 202), (238, 164, 48), (190, 120, 60), (204, 50, 40), -1)),
+    sim.AIR: (
+        outfit("Kite rider", "m", "tunic", "windy band", "kite", (216, 168, 126), (110, 70, 42), (240, 164, 56), (142, 52, 40), (122, 78, 50), (250, 222, 130), -1),
+        outfit("Weaver", "f", "robe", "parted beads", "long streamers", (112, 74, 56), (44, 32, 40), (250, 212, 110), (222, 104, 50), (170, 92, 54), (252, 244, 220), -1),
+        outfit("Elder", "m", "robe", "elder", "", (222, 182, 148), (240, 240, 244), (196, 88, 42), (250, 198, 84), (120, 60, 40), (128, 48, 40)),
+        outfit("Acrobat", "f", "suit", "bob band", "wings", (240, 200, 166), (214, 124, 60), (148, 42, 50), (252, 200, 92), (110, 32, 44), (244, 150, 60), -1)),
+    ORIN: (
+        outfit("Pilgrim", "m", "quarters", "strawhat stubble", "pack", (196, 142, 108), (66, 46, 40), (92, 80, 72), (236, 214, 150), (70, 60, 58), (222, 190, 120)),
+        outfit("Queen", "f", "robe", "parted circlet", "halo long", (232, 196, 170), (204, 210, 238), (244, 244, 250), (150, 140, 226), (160, 160, 200), (204, 190, 250), -1),
+        outfit("Keeper", "m", "warplate", "mask", "cape", (170, 118, 88), (40, 34, 50), (74, 62, 122), (240, 206, 112), (44, 38, 72), (52, 44, 92), 1),
+        outfit("Oracle", "f", "stardress", "veil", "", (108, 72, 58), (30, 26, 44), (36, 36, 74), (196, 206, 246), (24, 24, 50), (110, 90, 190), -1)),
+    HUMAN: (
+        outfit("Farmhand", "m", "vest", "messy bandana", "", (214, 164, 128), (92, 60, 40), (134, 96, 62), (232, 220, 192), (84, 92, 116), (196, 66, 56)),
+        outfit("Huntress", "f", "tunic", "hood fringe", "quiver", (236, 196, 164), (150, 74, 44), (70, 102, 62), (196, 156, 96), (96, 72, 52), (50, 76, 50), -1),
+        outfit("Swordsman", "m", "lamellar", "topknot stubble", "", (224, 178, 140), (30, 28, 34), (52, 62, 88), (206, 76, 64), (40, 40, 56), (178, 184, 200), 1),
+        outfit("Tinkerer", "f", "overalls", "bun liftedgoggles", "", (172, 122, 88), (128, 54, 40), (190, 142, 76), (240, 232, 214), (120, 86, 52), (104, 170, 178), -1))}
+MANY = 4                                # skins per fighter
 
 
 def dress(who, skin, member=0):
-    """The look of a fighter in one of its skins. Humans keep their own face and hair."""
+    """The look of a fighter in one of its skins. In a group of Humans the others have their own face and hair."""
     if who == DUMMY:
         return STRAW
-    _, gear, colors = SKINS[who][skin]
-    return dict(FOLK[member % len(FOLK)] if who == HUMAN else LOOKS[who], **colors, gear=gear)
+    look = dict(SKINS[who][skin], glow=FOLK[0]["glow"] if who == HUMAN else LOOKS[who]["glow"], clasp=who == ORIN)
+    if member:
+        look.update(skin=FOLK[member]["skin"], hair=FOLK[member]["hair"])
+    return look
 
 
 DRESSED = {(who, skin, member): dress(who, skin, member) for who in (*SKINS, DUMMY) for skin in range(MANY)
@@ -427,7 +437,7 @@ def story_level(n):
     else:
         health, hit = (.6 + .35 * ease) * (1, 1, .85, .75, .7)[many - 1], (.5 + .36 * ease) * (1, .9, .6, .48, .4)[many - 1]    # a crowd hits softer
     return dict(foe=foe, weapon=weapon, many=many, words=words, boss=boss, health=health, hit=hit,
-                think=min(1.0, .35 + ease), skin=(n - 1) // 10, map=boss["map"] if boss else maps[(n - 1) % len(maps)])
+                think=min(1.0, .35 + ease), skin=(n - 1) % MANY, map=boss["map"] if boss else maps[(n - 1) % len(maps)])
 
 
 ARENAS = ["Coral Dusk", "Glowcap Hollow", "Salt Glass Noon", "Moonlit Reef", "Tempest Cape", "Crystal Vault",
@@ -825,148 +835,405 @@ class Backdrops(dict):
         return self[n]
 
 
-def draw_gear(s, rect, look, hx, hy, chest, wide, t):
-    """What a skin adds to the body: hats, masks, goggles and so on."""
-    gear, trim, coat = look["gear"], look["trim"], look["coat"]
-    dark, sway = mix(coat, INK, .45), math.sin(t * .1) * 1.5
-    if gear == "flower":                                    # three petalled flowers behind the ear
-        for x, y, color in ((-7, -9, trim), (-2, -11, (255, 246, 214)), (3, -10, trim)):
+class Pen:
+    """Draws on a picture, measured from a point such as the middle of the head."""
+
+    def __init__(self, picture, x, y):
+        self.picture, self.x, self.y = picture, int(x), int(y)
+
+    def rect(self, color, x, y, w, h, r=0):
+        pygame.draw.rect(self.picture, color, (self.x + int(x), self.y + int(y), int(w), int(h)), border_radius=r)
+
+    def line(self, color, wide, *points):
+        pygame.draw.lines(self.picture, color, False, [(self.x + x, self.y + y) for x, y in points], wide)
+
+    def poly(self, color, *points):
+        pygame.draw.polygon(self.picture, color, [(self.x + x, self.y + y) for x, y in points])
+
+    def dot(self, color, x, y, r, ring=0):
+        pygame.draw.circle(self.picture, color, (self.x + x, self.y + y), r, ring)
+
+
+def draw_back(look, body, head, t):
+    """What hangs behind the body: long hair, capes, wings."""
+    hair, coat, trim, alt = look["hair"], look["coat"], look["trim"], look["alt"]
+    sway, dark = math.sin(t * .1) * 1.5, mix(look["hair"], INK, .3)
+    for part in look["back"]:
+        if part == "tail":                                  # a short warrior's tail
+            head.line(hair, 4, (-5, -9), (-11, -9 + sway * .4), (-14, -3 + sway))
+            head.rect(trim, -9, -11, 2, 5)
+        elif part == "pony":
+            head.line(hair, 5, (-5, -11), (-12, -11), (-16, -3 + sway * .5), (-17, 8 + sway))
+            head.line(dark, 1, (-13, -8), (-17, 6 + sway))
+            head.rect(trim, -10, -14, 3, 6)
+        elif part == "loops":                               # hair in two big loops
+            for x, y in ((-10, 4), (-6, 6)):
+                head.dot(hair if x < -7 else dark, x, y, 6, 3)
+                head.dot(alt, x, y + 6, 2)
+        elif part == "long":
+            head.poly(hair, (-3, -9), (-9, -7), (-12, 2), (-14 - sway * .6, 17), (-9 - sway * .4, 21), (-4, 16), (0, 8))
+            head.line(dark, 1, (-8, -2), (-10 - sway * .4, 17))
+        elif part == "furcape":
+            body.poly(alt, (4, -6), (-10, -5), (-14 + sway * .4, 10), (-9, 12), (-3, 10))
             for k in range(4):
-                a = k * 1.571 + .4
-                pygame.draw.circle(s, color, (hx + x + math.cos(a) * 2, hy + y + math.sin(a) * 2), 2)
-            pygame.draw.circle(s, GOLD, (hx + x, hy + y), 1)
-    elif gear == "fur":                                     # a thick white collar and a fur hat
-        for k in range(7):
-            pygame.draw.circle(s, mix(trim, coat, .15 * (k % 2)), (chest[0] - 9 + k * 3, 55 + k % 2), 3)
-        rect(coat, hx - 10, hy - 14, 20, 8, 3)
+                body.dot(mix(alt, INK, .12 * (k % 2)), -14 + k * 3 + sway * .4, 11, 2)
+        elif part == "cape":
+            body.poly(alt, (4, -5), (-8, -5), (-15 + sway, 11), (-3 + sway * .5, 12))
+            body.line(trim, 1, (-15 + sway, 11), (-3 + sway * .5, 12))
+        elif part == "scarf":
+            body.line(alt, 4, *[(-5 - k * 4, -4 + k + math.sin(t * .15 - k * .8) * 2) for k in range(5)])
+        elif part == "ribbons":                             # two silk bands that never rest
+            for low, color in ((0, trim), (5, alt)):
+                body.line(color, 2, *[(-5 - k * 3, low - 3 + math.sin(t * .13 - k * .9 + low) * (1 + k * .7)) for k in range(7)])
+        elif part == "streamers":
+            for low in (0, 4):
+                body.line(alt if low else trim, 2, *[(-5 - k * 3, low + math.sin(t * .1 - k * .7 + low) * 2) for k in range(6)])
+        elif part == "kite":                                # a folded glider
+            body.poly(alt, (-3, -2), (-22, -16 + sway), (-17, 4), (-5, 8))
+            body.poly(coat, (-3, -2), (-22, -16 + sway), (-20, -5 + sway * .5))
+            body.line((112, 74, 48), 1, (-3, 0), (-22, -16 + sway))
+            body.line((112, 74, 48), 1, (-3, 2), (-17, 4))
+        elif part == "wings":                               # cloth between arm and body
+            body.poly(alt, (-4, -4), (-15, 3 + sway), (-11, 6), (-9, 9), (-4, 8))
+            body.poly(mix(alt, INK, .25), (-4, 0), (-11, 6), (-9, 9), (-4, 8))
+        elif part == "bow":
+            body.poly(alt, (-6, 3), (-14, -2 + sway * .4), (-14, 6 + sway * .4))
+            body.poly(alt, (-6, 4), (-13, 7), (-10, 12 + sway * .4))
+        elif part == "halo":                                # a ring of light with the four elements on it
+            head.dot(trim, -1, -4, 16, 2)
+            for k in range(4):
+                a = t * .02 + k * 1.571
+                head.dot(GLOW[k], -1 + math.cos(a) * 15, -4 + math.sin(a) * 15, 2)
+        elif part == "quiver":
+            body.line((116, 74, 48), 5, (-4, 6), (-11, -7))
+            for k in (0, 3):
+                body.line((236, 226, 200), 1, (-10 - k, -7 + k), (-13 - k, -12 + k))
+                body.rect((206, 70, 60), -14 - k, -13 + k, 3, 2)
+        elif part == "pack":                                # a bedroll on a wooden frame
+            body.rect((132, 92, 60), -13, -6, 6, 13, 2)
+            body.dot((190, 84, 66), -11, -7, 4)
+            body.dot((226, 150, 104), -11, -7, 2)
+
+
+def draw_wear(look, body, t):
+    """The clothes over the legs."""
+    wear, skin, coat, trim, alt, legs = (look[k] for k in ("wear", "skin", "coat", "trim", "alt", "legs"))
+    w, sway = 8 + look["build"], math.sin(t * .1) * 1.2
+    shade, lit = mix(coat, INK, .35), mix(coat, WHITE, .16)
+    if wear in ("robe", "kimono", "dress", "stardress", "quarters"):        # long, wider at the hem
+        waist = w - 1 if look["woman"] else w
+        body.poly(coat, (-w + 1, -5), (w - 1, -5), (waist, 2), (w + 2, 11), (-w - 2 + sway, 11), (-waist, 2))
+        body.poly(shade, (-w + 1, -5), (-w + 4, -5), (-waist + 4, 2), (-w + 2 + sway, 11), (-w - 2 + sway, 11), (-waist, 2))
+    elif wear in ("belt", "leaves", "dancer"):              # bare skin above the belt
+        body.rect(skin, -w, -5, w * 2, 12, 4)
+        body.rect(mix(skin, INK, .25), -w, -3, 3, 9, 2)
+    else:
+        body.rect(coat, -w, -5, w * 2, 13, 4)
+        body.rect(shade, -w, -3, 4, 10, 2)
+        body.rect(lit, w - 4, -3, 2, 5)
+
+    if wear == "parka":                                     # thick fur at the collar and the hem
         for k in range(6):
-            pygame.draw.circle(s, mix(trim, coat, .15 * (k % 2)), (hx - 8 + k * 4, hy - 7), 3)
-    elif gear == "patch":                                   # an eye patch under a knotted scarf
-        rect(coat, hx - 10, hy - 11, 20, 6, 2)
-        rect(trim, hx - 10, hy - 6, 20, 1)
-        pygame.draw.lines(s, coat, False, [(hx - 9, hy - 6), (hx - 14, hy - 3 + sway), (hx - 17, hy + 2 + sway)], 3)
-        rect(INK, hx + 5, hy - 3, 5, 6, 1)
-        pygame.draw.line(s, INK, (hx - 8, hy - 5), (hx + 6, hy - 2), 1)
-    elif gear == "goggles":                                 # round glasses with a strap
-        rect(dark, hx - 9, hy - 2, 18, 3)
-        for x in (hx + 2, hx + 8):
-            pygame.draw.circle(s, dark, (x, hy), 4)
-            pygame.draw.circle(s, trim, (x, hy), 3)
-            pygame.draw.circle(s, WHITE, (x + 1, hy - 1), 1)
-    elif gear == "lamp":                                    # a miner's helmet; the lamp flickers
-        rect(trim, hx - 9, hy - 13, 18, 8, 4)
-        rect(mix(trim, INK, .3), hx - 10, hy - 6, 22, 2)
-        pygame.draw.circle(s, dark, (hx + 7, hy - 10), 4)
-        pygame.draw.circle(s, (255, 250, 200) if t % 90 > 6 else trim, (hx + 7, hy - 10), 2)
-    elif gear == "leaves":                                  # a wreath, and moss on the shoulders
-        for k in range(7):
-            x, y = hx - 9 + k * 3, hy - 8 - (3 - abs(3 - k)) * .8
-            pygame.draw.polygon(s, (110, 176, 76) if k % 2 else (72, 134, 62), [(x - 2, y + 2), (x, y - 5), (x + 3, y + 1)])
-        rect((226, 84, 84), hx + 1, hy - 9, 2, 2)
-        for side in (-wide - 1, wide - 5) if look["style"] == "beard" else ():
-            rect((110, 176, 76), chest[0] + side, 52, 6, 3, 1)
-    elif gear == "wrap":                                    # a desert scarf around head and chin
-        rect(coat, hx - 10, hy - 12, 20, 8, 4)
-        rect(mix(coat, INK, .15), hx - 10, hy - 8, 20, 2)
-        rect(trim, hx - 10, hy - 6, 20, 2)
-        pygame.draw.polygon(s, coat, [(hx - 10, hy - 5), (hx - 5, hy - 5), (hx - 6, hy + 10), (hx - 15, hy + 12 + sway)])
-    elif gear == "cracks":                                  # molten lines that glow slowly
-        hot = mix(trim, (255, 236, 150), .5 + .5 * math.sin(t * .07))
-        pygame.draw.lines(s, hot, False, [(chest[0] - 7, 54), (chest[0] - 3, 57), (chest[0] - 5, 60), (chest[0], 65)], 1)
-        pygame.draw.lines(s, hot, False, [(chest[0] + 7, 55), (chest[0] + 4, 59), (chest[0] + 6, 64)], 1)
-        pygame.draw.lines(s, hot, False, [(hx - 7, hy - 8), (hx - 3, hy - 5), (hx - 5, hy - 1)], 1)
-    elif gear == "scarf":
-        points = [(hx - 6 - k * 4, 54 + k + math.sin(t * .15 - k * .8) * 2) for k in range(5)]
-        pygame.draw.lines(s, trim, False, points, 4)
-        rect(trim, hx - 8, hy + 5, 17, 5, 2)
-        rect(mix(trim, INK, .2), hx - 8, hy + 8, 17, 1)
-    elif gear == "horned":                                  # two curved horns on an iron band
-        for x, way in ((hx - 7, -1), (hx + 7, 1)):
-            pygame.draw.lines(s, (240, 230, 206), False, [(x, hy - 8), (x + way * 4, hy - 11), (x + way * 5, hy - 16)], 3)
-        rect(mix(trim, INK, .15), hx - 10, hy - 8, 20, 3, 1)
-        rect(mix(trim, WHITE, .4), hx - 10, hy - 8, 20, 1)
-    elif gear == "mask":                                    # cloth over nose and mouth
-        rect(coat, hx - 8, hy + 2, 17, 7, 2)
-        rect(trim, hx - 8, hy + 2, 17, 1)
-        rect(trim, hx - 9, hy - 6, 18, 2)
-        pygame.draw.lines(s, trim, False, [(hx - 8, hy - 5), (hx - 13, hy - 3 + sway), (hx - 16, hy + 1 - sway)], 2)
-    elif gear == "feather":                                 # a pointed hat with a long feather
-        pygame.draw.polygon(s, coat, [(hx - 11, hy - 6), (hx - 7, hy - 14), (hx + 3, hy - 13), (hx + 13, hy - 6)])
-        rect(trim, hx - 9, hy - 8, 18, 2)
-        pygame.draw.lines(s, (236, 84, 76), False, [(hx - 4, hy - 9), (hx - 9, hy - 16), (hx - 15, hy - 19 + sway)], 3)
-    elif gear == "halo":                                    # a ring of light behind the shoulders
+            body.dot(mix(trim, INK, .1 * (k % 2)), -w + 1 + k * 3, 8, 2)
+            body.dot(mix(trim, INK, .1 * (k % 2)), -w + 1 + k * 3, -5, 2)
+        body.line(alt, 1, (-4, 0), (-1, 3), (2, 0), (5, 3))
+        body.rect(mix(coat, INK, .5), -w, 4, w * 2, 2)
+    elif wear == "dress":
+        body.rect(trim, -w + 1, 0, w * 2 - 2, 3)
+        body.line(alt, 1, (-3, -5), (1, -1), (5, -5))
+        body.line(trim, 1, (-w - 1 + sway, 10), (w + 1, 10))
+        body.line(alt, 1, (-6, 7), (-3, 5), (0, 7), (3, 5), (6, 7))
+    elif wear == "stardress":
+        body.poly(alt, (0, 1), (5, 11), (-5, 11))
+        body.rect(trim, -w + 1, 0, w * 2 - 2, 1)
         for k in range(8):
-            a = k * .785 + t * .02
-            pygame.draw.line(s, trim, (hx - 1 + math.cos(a) * 15, hy - 2 + math.sin(a) * 15), (hx - 1 + math.cos(a) * 18, hy - 2 + math.sin(a) * 18), 2)
-        pygame.draw.circle(s, mix(trim, WHITE, .5), (hx - 1, hy - 2), 15, 1)
-    elif gear == "plume":                                   # a gold crown with a jewel
-        rect(trim, hx - 9, hy - 14, 18, 4)
-        for x in (-9, -3, 3, 7):
-            rect(trim, hx + x, hy - 18, 2, 5)
-        rect((92, 214, 236), hx + 1, hy - 13, 3, 3)
-    elif gear == "stars":                                   # small stars drifting over the cloak
+            if (t // 16 + k) % 4:
+                body.rect(WHITE, -7 + k * 53 % 15, -3 + k * 37 % 14, 1, 1)
+    elif wear == "robe":                                    # a crossed collar and a cloth over one shoulder
+        body.poly(alt, (-w + 1, -5), (-1, -5), (w - 1, 2), (w, 5), (3, 4))
+        body.rect(trim, -w + 1, 3, w * 2 - 2, 2)
+        body.line(trim, 1, (-w - 1 + sway, 10), (w + 1, 10))
+    elif wear == "kimono":
+        body.rect(alt, -w + 1, -1, w * 2 - 2, 5)
+        body.rect(trim, -w + 1, 1, w * 2 - 2, 1)
+        body.line(trim, 1, (-2, -5), (3, -1))
+        body.line(trim, 1, (6, -5), (3, -1))
+        for x, y in ((-5, 8), (0, 7), (5, 9)):
+            body.dot(trim, x, y, 1)
+    elif wear == "quarters":                                # one colour for each element
+        for x, y, color in ((-w, -4, 0), (0, -4, 1), (-w, 4, 2), (0, 4, 3)):
+            body.rect(mix(GLOW[color], INK, .25), x + 1, y, w - 1, 7 if y > 0 else 6)
+        body.rect(trim, -1, -5, 2, 16)
+        body.rect(trim, -w, 2, w * 2, 2)
+    elif wear in ("plates", "warplate"):
+        for y in (0, 4):
+            body.line(mix(coat, INK, .5), 1, (-w + 1, y), (w - 2, y))
+        body.rect(trim, -w, 5, w * 2, 2)
+        for x in (-w, -2, w - 5):                           # flaps over the legs
+            body.rect(shade, x, 7, 5, 5, 1)
+            body.rect(trim, x, 11, 5, 1)
+        if wear == "plates":                                # round shoulders and a crest
+            for x in (-w - 2, w - 5):
+                body.rect(alt, x, -7, 7, 5, 2)
+                body.rect(mix(alt, WHITE, .4), x + 1, -7, 5, 1)
+            body.dot(trim, 1, -1, 2)
+        else:                                               # pointed shoulders that stick out
+            for a, b in ((-w + 5, -w - 7), (w - 5, w + 6)):
+                body.poly(coat, (a, -7), (b, -9), (a, -1))
+                body.line(trim, 1, (a, -7), (b, -9), (a, -1))
+            body.line(trim, 1, (-3, -5), (1, 0), (5, -5))
+    elif wear == "lamellar":                                # small plates tied with cord
+        for y in range(-4, 7, 3):
+            for x in range(-w + 1, w - 1, 3):
+                body.rect(alt if (x + y) % 2 else mix(alt, INK, .3), x, y, 2, 2)
+        body.rect(trim, -w, 4, w * 2, 2)
+        for x in (-w - 2, w - 5):
+            body.rect(coat, x, -6, 7, 6, 1)
+            body.rect(trim, x, -4, 7, 1)
+            body.rect(trim, x, -1, 7, 1)
+    elif wear == "leaves":                                  # a skirt and a collar of leaves
         for k in range(6):
-            x, y = chest[0] - 7 + k * 53 % 15, 54 + k * 37 % 12
-            if (t // 18 + k) % 4:
-                rect(WHITE, x, y, 1, 1)
-        pygame.draw.circle(s, trim, (hx - 5, hy - 8), 3)
-        pygame.draw.circle(s, coat, (hx - 4, hy - 9), 3)
-    elif gear == "helm":                                    # a steel helmet with a slit and a red crest
-        steel = (188, 198, 212)
-        pygame.draw.lines(s, trim, False, [(hx + 5, hy - 13), (hx - 3, hy - 15), (hx - 10, hy - 11), (hx - 13, hy - 4 + sway)], 4)
-        rect(steel, hx - 10, hy - 11, 20, 19, 4)
-        rect(mix(steel, WHITE, .5), hx - 8, hy - 10, 14, 2, 1)
-        rect(INK, hx - 1, hy - 2, 11, 3)
-        rect(mix(steel, INK, .35), hx + 4, hy + 2, 1, 5)
-        rect(mix(steel, INK, .35), hx + 7, hy + 2, 1, 5)
-
-
-def draw_chunky(look, t, legs=(-4, 0, 4, 0), hands=(-8, 5, 9, 4), lean=0, white=False, tint=None, kick=0.0):
-    """A compact fighter with a big head and short legs, facing right.
-
-    80x80 image with the feet at (40, 72). legs: back x/lift, front x/lift.
-    hands: back x/y, front x/y, measured from the chest.
-    kick: how far the front leg is stretched out, from 0 to 1.
-    """
-    s = pygame.Surface((80, 80), pygame.SRCALPHA)
-    skin, hair, coat, trim, cloth = (look[k] for k in ("skin", "hair", "coat", "trim", "legs"))
-    style, wide = look["style"], 8 + look["build"]
-    shade, lit = mix(coat, INK, .35), mix(coat, WHITE, .14)
-    sway = math.sin(t * .1) * 1.5
-    cx, chest = 40, (40 + lean, 58)
-    hx, hy = 41 + int(lean * 1.6), 46                       # middle of the head
-
-    def rect(color, left, top, w, h, r=0):
-        pygame.draw.rect(s, color, (int(left), int(top), int(w), int(h)), border_radius=r)
-
-    def arm(reach, drop, sleeve):
-        end = (chest[0] + reach, chest[1] + drop)
-        start = (chest[0] + (wide - 2 if reach > 0 else 2 - wide), chest[1] - 1)
-        pygame.draw.line(s, sleeve, start, end, 5)
-        pygame.draw.circle(s, skin, end, 3)
-
-    # behind the body
-    if style == "braid":
+            body.poly(coat if k % 2 else trim, (-w - 1 + k * 3, 3), (-w + 3 + k * 3, 3), (-w + k * 3 + sway * .5, 12))
         for k in range(5):
-            pygame.draw.circle(s, hair if k % 2 == 0 else mix(hair, WHITE, .15),
-                               (hx - 9 - k * .8, hy + k * 4 + sway * k * .3), 3)
-        pygame.draw.circle(s, trim, (hx - 13, hy + 19 + sway), 2)
-    elif style == "scarf":
-        pts = [(hx - 6 - k * 4, 54 + k + math.sin(t * .15 - k * .8) * 2) for k in range(5)]
-        pygame.draw.lines(s, trim, False, pts, 4)
-    elif style == "hood":                                   # a long cloak with a ragged hem
-        ragged = [(chest[0] - wide - 5 + k * 4, 69 - (k % 2) * 4 + sway * (3 - k) * .4) for k in range(4)]
-        hem = [(chest[0] + wide - 3, 54), (chest[0] - wide, 53), *ragged]
-        pygame.draw.polygon(s, mix(coat, INK, .45), hem)
-    arm(hands[0], hands[1], shade)
-    for x, lift, dark in ((legs[0], legs[1], .3), (legs[2], legs[3], 0)):
-        if kick and not dark:                               # hip, knee, then the boot, sole first
-            foot = (cx + 4 + kick * 19, 68 - kick * 10)
-            pygame.draw.line(s, cloth, (cx + 3, 65), foot, 6)
-            rect(mix(trim, INK, .4), foot[0] - 1, foot[1] - 5, 4, 9, 1)
-            continue
-        rect(mix(cloth, INK, dark), cx + x - 3, 64 - lift, 6, 6)
-        rect(mix(trim, INK, .4 + dark), cx + x - 3, 69 - lift, 8, 3, 1)
+            body.poly(trim if k % 2 else alt, (-7 + k * 3, -6), (-4 + k * 3, -6), (-6 + k * 3, -1))
+    elif wear == "belt":                                    # a champion's belt and a painted stripe
+        body.line(mix(skin, INK, .3), 1, (-4, 0), (0, 1), (5, 0))
+        body.rect(alt, w - 6, -5, 3, 9)
+        body.rect(legs, -w, 5, w * 2, 5, 1)
+        body.rect(coat, -w, 3, w * 2, 4)
+        body.rect(trim, -2, 2, 8, 6, 2)
+        body.rect(alt, 1, 4, 2, 2)
+    elif wear == "dancer":                                  # a short top and a skirt with coins
+        body.rect(coat, -w, -5, w * 2, 5, 2)
+        body.rect(trim, -w, -1, w * 2, 1)
+        body.poly(coat, (-w, 4), (w, 4), (w + 3, 10), (2, 12), (-w - 3 + sway, 10))
+        body.poly(alt, (0, 4), (w, 4), (w + 3, 10), (4, 11))
+        for k in range(5):
+            body.dot(trim, -w + 1 + k * 3, 4, 1)
+    elif wear == "wraps":                                   # bandages of cloth and a leather strap
+        for y in (-3, 0, 3):
+            body.line(mix(coat, INK, .3), 1, (-w + 1, y + 2), (w - 2, y - 1))
+        body.line(trim, 2, (-w + 1, -4), (w - 2, 5))
+        body.rect(trim, -w, 5, w * 2, 2)
+        body.rect(alt, 1, 5, 3, 3)
+        body.poly(coat, (-w, 7), (0, 7), (-3, 12), (-w - 1, 11))
+    elif wear == "tunic":
+        body.poly(coat, (-w, 5), (w, 5), (w + 1, 10), (1, 9), (-w - 1, 10))
+        body.rect(trim, -w, 3, w * 2, 2)
+        body.line(trim, 2, (-5, -5), (1, 1), (6, -5))
+        body.rect(alt, -1, 3, 3, 3)
+    elif wear == "suit":
+        body.poly(alt, (w, -5), (w - 6, -5), (-2, 3), (w, 7))
+        body.line(trim, 1, (w - 6, -5), (-2, 3), (w - 1, 7))
+        body.rect(trim, -w, 6, w * 2, 2)
+    elif wear == "vest":                                    # an open vest over a shirt
+        body.rect(trim, -2, -5, 7, 11)
+        body.line(mix(trim, INK, .4), 1, (1, -4), (1, 5))
+        body.rect(alt, -w, 5, w * 2, 3)
+        body.poly(alt, (-w, 6), (-w - 4, 11 + sway), (-w + 2, 10))
+    elif wear == "overalls":
+        body.rect(trim, -w, -5, w * 2, 5, 3)
+        body.rect(coat, -4, -3, 10, 10, 1)
+        for x in (-4, 4):
+            body.rect(coat, x, -5, 2, 4)
+        body.rect(mix(coat, INK, .3), -1, 2, 5, 3)
+        body.line((196, 204, 214), 1, (2, 2), (2, -2))      # a spanner in the pocket
+
+
+def draw_hair(part, look, head, t):
+    """Hair and beards."""
+    hair, trim = look["hair"], look["trim"]
+    dark, sway = mix(hair, INK, .3), math.sin(t * .1) * 1.5
+    if part == "shaved":                                    # short sides, the top tied back
+        head.rect(mix(hair, look["skin"], .5), -9, -6, 6, 8, 1)
+        head.rect(hair, -7, -10, 15, 5, 2)
+    elif part in ("parted", "fringe", "bob", "bun", "topknot"):
+        head.rect(hair, -9, -10, 18, 6, 3)
+        head.rect(hair, -9, -7, 6 if part != "topknot" else 4, 14 if part == "bob" else 11 if look["woman"] else 7, 2)
+        head.line(mix(hair, WHITE, .2), 1, (-4, -9), (4, -9))
+        if part == "parted":
+            head.poly(hair, (-3, -6), (3, -6), (-3, 2))
+            head.poly(hair, (4, -6), (9, -6), (9, 0))
+        elif part == "fringe":
+            for x in (-3, 1, 5):
+                head.poly(hair, (x, -6), (x + 4, -6), (x + 1, -2))
+        elif part == "bob":
+            head.poly(hair, (-4, -6), (9, -6), (9, -3), (-1, -4), (-3, 6), (-9, 7))
+        elif part == "bun":
+            head.dot(hair, -6, -12, 4)
+            head.dot(dark, -6, -12, 2)
+        else:
+            head.line(hair, 4, (-2, -10), (-3, -15))
+            head.line(hair, 3, (-3, -15), (-8, -13 + sway * .4))
+            head.rect(trim, -4, -12, 5, 2)
+    elif part == "buns":
+        for x in (-6, 5):
+            head.dot(hair, x, -11, 4)
+            head.dot(dark, x, -11, 2)
+            head.rect(trim, x - 2, -9, 5, 1)
+        head.rect(hair, -9, -10, 18, 6, 3)
+    elif part in ("windy", "messy"):                        # tufts blown back, or in every direction
+        head.rect(hair, -9, -9, 17, 5, 2)
+        head.rect(hair, -9, -6, 5, 8, 1)
+        for k in range(4):
+            x, lean = -8 + k * 4, -6 - sway if part == "windy" else (-3, 1, -2, 3)[k]
+            head.poly(dark if k % 2 else hair, (x, -7), (x + 5, -7), (x + lean + 1, -13 - k % 2))
+    elif part == "elder":                                   # a knot, heavy brows and a beard down to the belt
+        head.rect(hair, -9, -8, 7, 10, 2)
+        head.dot(hair, -5, -10, 3)
+        head.poly(hair, (-3, 3), (9, 3), (9, 9), (5, 20 + sway), (0, 12))
+        head.line(dark, 1, (4, 6), (5, 16 + sway))
+        head.rect(hair, 0, -5, 5, 2)
+        head.rect(hair, 6, -5, 4, 2)
+        head.rect(mix(hair, INK, .5), 4, 5, 3, 1)
+    elif part == "moustache":
+        head.line(hair, 2, (1, 7), (3, 4), (7, 4), (9, 7))
+    elif part == "goatee":
+        head.poly(hair, (3, 6), (8, 6), (6, 12))
+        head.line(hair, 1, (2, 4), (8, 4))
+        head.rect(hair, -5, -4, 2, 8)
+    elif part == "stubble":
+        head.rect(mix(look["skin"], hair, .4), -3, 4, 12, 4, 1)
+        head.rect(mix(look["skin"], INK, .6), 4, 5, 3, 1)
+    elif part == "bald":
+        head.rect(mix(look["skin"], WHITE, .35), -2, -6, 5, 1)
+        head.rect(mix(look["skin"], INK, .25), -5, -1, 2, 4, 1)
+    elif part == "beard":
+        head.poly(hair, (-6, 1), (-3, 3), (9, 3), (10, 8), (4, 14), (-4, 9))
+        head.rect(mix(hair, INK, .5), 3, 5, 4, 1)
+        head.rect(hair, 0, -5, 9, 2)
+        head.rect(trim, 3, 11, 3, 2)
+
+
+def draw_hat(part, look, head, t):
+    """Hats, masks, paint and jewels."""
+    hair, coat, trim, alt = look["hair"], look["coat"], look["trim"], look["alt"]
+    dark, sway = mix(coat, INK, .4), math.sin(t * .1) * 1.5
+    if part == "paint":                                     # two stripes on the cheek and a bone necklace
+        head.rect(alt, 0, 3, 4, 1)
+        head.rect(alt, 0, 5, 4, 1)
+    elif part == "pearls":
+        head.line(alt, 1, (-6, -7), (0, -5), (8, -7))
+        head.dot(alt, 1, -5, 1)
+    elif part == "leafhat":                                 # a wide hat of big leaves
+        for k in range(5):
+            head.poly(coat if k % 2 else trim, (0, -15), (-14 + k * 6, -5 + k % 2), (-7 + k * 6, -5 + k % 2))
+        head.line(alt, 1, (0, -15), (-11, -6))
+        head.line(alt, 1, (0, -15), (9, -6))
+    elif part == "circlet":
+        head.rect(trim, -9, -7, 18, 2)
+        head.poly(trim, (2, -7), (8, -7), (5, -13))
+        head.dot(WHITE, 5, -8, 1)
+    elif part == "conehat":                                 # a wide metal hat with a knob
+        head.rect(hair, -8, -7, 5, 9, 1)
+        head.poly(alt, (0, -16), (15, -5), (-14, -5))
+        head.poly(mix(alt, INK, .3), (0, -16), (-4, -5), (-14, -5))
+        head.line(trim, 1, (-14, -5), (15, -5))
+        head.dot(trim, 0, -16, 2)
+    elif part == "fan":                                     # a golden fan in the hair
+        for k in range(5):
+            a = -2.6 + k * .5
+            head.line(trim, 2, (0, -9), (math.cos(a) * 9, -9 + math.sin(a) * 9))
+        head.line(alt, 1, (-6, -13), (0, -16), (6, -13))
+        head.dot(alt, 0, -9, 2)
+    elif part == "turban":
+        head.rect(coat, -10, -12, 20, 8, 4)
+        head.line(mix(coat, INK, .25), 1, (-9, -6), (3, -11))
+        head.line(mix(coat, INK, .25), 1, (-3, -5), (8, -9))
+        head.poly(coat, (-10, -6), (-6, -5), (-6, 9), (-11, 11))
+        head.poly(hair, (-6, -5), (0, -5), (-4, 6), (-6, 7))
+        head.dot(trim, 5, -9, 1)
+    elif part in ("goggles", "liftedgoggles"):
+        y = 0 if part == "goggles" else -8
+        head.rect((74, 52, 44), -9, y - 1, 18, 3)
+        for x in (2, 8):
+            head.dot((74, 52, 44), x, y, 4)
+            head.dot(alt, x, y, 3)
+            head.dot(WHITE, x + 1, y - 1, 1)
+    elif part == "flamepin":
+        head.poly(trim, (-6, -11), (3, -11), (1, -16), (-1, -14), (-2, -20 + sway * .2), (-4, -14), (-6, -16))
+    elif part == "warhelm":                                 # a closed helmet, a pale face plate and a red crest
+        head.poly(trim, (-10, -4), (-13, -15), (-5, -12), (-3, -19), (3, -12), (8, -9))
+        head.rect(coat, -10, -10, 20, 19, 5)
+        head.rect(mix(coat, WHITE, .25), -7, -9, 13, 1)
+        head.poly(alt, (-1, -4), (10, -4), (10, 5), (6, 9), (1, 8))
+        head.rect(INK, 1, -1, 3, 3)
+        head.rect(INK, 6, -1, 3, 3)
+        head.rect(trim, 4, 5, 3, 1)
+    elif part == "suncrown":
+        for k in range(5):
+            a = -2.75 + k * .55
+            head.line(trim, 2, (1 + math.cos(a) * 6, -6 + math.sin(a) * 5), (1 + math.cos(a) * 13, -6 + math.sin(a) * 12))
+        head.rect(trim, -8, -8, 17, 3, 1)
+        head.dot(alt, 3, -7, 2)
+    elif part == "band":
+        head.rect(trim, -9, -6, 18, 3)
+        head.line(trim, 2, (-8, -5), (-13, -4 + sway), (-17, -6 - sway))
+    elif part == "beads":
+        head.rect(trim, -8, -7, 17, 2)
+        for y in (0, 4, 8):
+            head.dot(alt if y == 4 else trim, -5, y, 1)
+    elif part == "strawhat":                                # wide, flat and a little torn
+        head.rect(hair, -9, -6, 5, 8, 1)
+        head.poly(alt, (-5, -13), (6, -13), (10, -7), (-9, -7))
+        head.rect(alt, -15, -8, 31, 3, 1)
+        head.rect((176, 72, 60), -8, -9, 17, 2)
+        head.line(mix(alt, INK, .3), 1, (-15, -6), (15, -6))
+    elif part == "mask":                                    # a golden mask under a hood
+        head.rect(coat, -11, -12, 20, 21, 6)
+        head.rect(dark, -11, -4, 4, 12, 2)
+        head.rect(trim, -4, -8, 14, 16, 4)
+        head.rect(mix(trim, WHITE, .5), -2, -7, 10, 1)
+        head.poly(dark, (1, -7), (6, -7), (3, -3))
+        for k in range(4):
+            head.rect(mix(GLOW[k], INK, .2), -2 + k * 3, 4, 2, 2)
+    elif part == "veil":                                    # see-through cloth from the crown to the back
+        head.rect(hair, -9, -9, 18, 5, 3)
+        head.poly(alt, (3, -11), (-7, -11), (-12, -3), (-14 - sway * .5, 17), (-5, 13), (-4, -4), (2, -6))
+        head.line(trim, 1, (-7, -11), (-12, -3), (-14 - sway * .5, 17))
+        head.rect(trim, -5, -8, 14, 2)
+        head.dot(trim, 4, -10, 3)
+        head.dot(hair, 5, -11, 2)
+        head.line(mix(alt, WHITE, .3), 2, (-2, 5), (9, 5))
+    elif part == "bandana":
+        head.rect(alt, -9, -8, 18, 4, 1)
+        head.poly(alt, (-8, -7), (-14, -8 + sway), (-13, -3 + sway * .5))
+    elif part == "hood":
+        head.poly(coat, (-9, 9), (-12, -2), (-9, -11), (1, -13), (9, -9), (9, -6), (-3, -6), (-4, 9))
+        head.poly(mix(coat, WHITE, .16), (-9, -11), (1, -13), (9, -9), (-2, -9))
+        head.line(trim, 1, (9, -6), (-3, -6), (-4, 8))
+
+
+HAIR = ("shaved", "parted", "fringe", "bob", "bun", "topknot", "buns", "windy", "messy", "elder", "moustache", "goatee",
+        "stubble", "bald", "beard")
+
+
+def draw_face(look, head, tint, blink):
+    """Orin's eyes shine. Women have longer lashes and red lips, men heavier brows."""
+    skin = look["skin"]
+    head.rect(skin, -8, -7, 17, 15, 4)
+    head.rect(mix(skin, INK, .18), -7, 5, 12, 3, 1)
+    for x in (1, 6):
+        if blink:
+            head.rect(INK, x, 1, 3, 1)
+        elif look["clasp"]:
+            head.rect(tint or look["glow"], x + 1, -2, 2, 4)
+        else:
+            head.rect(WHITE, x, -2, 3, 4)
+            head.rect(INK, x + 1, -2, 2, 4)
+        if look["woman"]:
+            head.rect(INK, x - 1, -3, 4, 1)
+        else:
+            head.rect(mix(look["hair"], INK, .3), x, -4, 3, 1)
+    if look["woman"]:
+        head.rect((206, 84, 90), 4, 5, 3, 1)
+        head.rect(mix(skin, (240, 100, 90), .3), 0, 3, 2, 1)
+
+
+def draw_costume(look, rect, s, chest, wide, hx, hy, t, tint):
+    """Clothes and head of the bosses and the straw dummy."""
+    skin, hair, coat, trim, style = (look[k] for k in ("skin", "hair", "coat", "trim", "style"))
+    shade, lit, sway = mix(coat, INK, .35), mix(coat, WHITE, .14), math.sin(t * .1) * 1.5
     # a rounded coat with a sash
     rect(coat, chest[0] - wide, 53, wide * 2, 14, 4)
     rect(shade, chest[0] - wide, 55, 4, 11, 2)
@@ -1008,7 +1275,7 @@ def draw_chunky(look, t, legs=(-4, 0, 4, 0), hands=(-8, 5, 9, 4), lean=0, white=
         rect(hair, hx, hy - 4, 9, 1)
     elif style == "spikes":
         for k in range(5):
-            pygame.draw.polygon(s, hair if k % 2 else mix(hair, look.get("tips", (255, 214, 90)), .45),
+            pygame.draw.polygon(s, hair if k % 2 else mix(hair, (255, 214, 90), .45),
                                 [(hx - 10 + k * 4, hy - 4), (hx - 4 + k * 4, hy - 5),
                                  (hx - 11 + k * 4 + sway * .5, hy - 14 - (k % 2) * 3)])
         rect(hair, hx - 9, hy - 6, 5, 9, 1)
@@ -1037,12 +1304,72 @@ def draw_chunky(look, t, legs=(-4, 0, 4, 0), hands=(-8, 5, 9, 4), lean=0, white=
         rect(hair, hx - 1, hy - 4, 5, 2)
         rect(tint or look["glow"], hx + 2, hy - 2, 2, 4)
         rect(tint or look["glow"], hx + 7, hy - 2, 2, 4)
-    if look.get("gear"):
-        draw_gear(s, rect, look, hx, hy, chest, wide, t)
+
+
+def draw_chunky(look, t, legs=(-4, 0, 4, 0), hands=(-8, 5, 9, 4), lean=0, white=False, tint=None, kick=0.0):
+    """A compact fighter with a big head and short legs, facing right.
+
+    80x80 image with the feet at (40, 72). legs: back x/lift, front x/lift.
+    hands: back x/y, front x/y, measured from the chest.
+    kick: how far the front leg is stretched out, from 0 to 1.
+    """
+    s = pygame.Surface((80, 80), pygame.SRCALPHA)
+    skin, hair, coat, trim, cloth = (look[k] for k in ("skin", "hair", "coat", "trim", "legs"))
+    style, wide = look["style"], 8 + look["build"]
+    shade, lit = mix(coat, INK, .35), mix(coat, WHITE, .14)
+    sway = math.sin(t * .1) * 1.5
+    cx, chest = 40, (40 + lean, 58)
+    hx, hy = 41 + int(lean * 1.6), 46                       # middle of the head
+
+    def rect(color, left, top, w, h, r=0):
+        pygame.draw.rect(s, color, (int(left), int(top), int(w), int(h)), border_radius=r)
+
+    def arm(reach, drop, sleeve):
+        end = (chest[0] + reach, chest[1] + drop)
+        start = (chest[0] + (wide - 2 if reach > 0 else 2 - wide), chest[1] - 1)
+        pygame.draw.line(s, sleeve, start, end, 5)
+        pygame.draw.circle(s, skin, end, 3)
+
+    body, head = Pen(s, chest[0], chest[1]), Pen(s, hx, hy)
+    mine = style == "outfit"                                # a skin, not a boss or the dummy
+    # behind the body
+    if mine:
+        draw_back(look, body, head, t)
+    elif style == "braid":
+        for k in range(5):
+            pygame.draw.circle(s, hair if k % 2 == 0 else mix(hair, WHITE, .15),
+                               (hx - 9 - k * .8, hy + k * 4 + sway * k * .3), 3)
+        pygame.draw.circle(s, trim, (hx - 13, hy + 19 + sway), 2)
+    elif style == "scarf":
+        pts = [(hx - 6 - k * 4, 54 + k + math.sin(t * .15 - k * .8) * 2) for k in range(5)]
+        pygame.draw.lines(s, trim, False, pts, 4)
+    elif style == "hood":                                   # a long cloak with a ragged hem
+        ragged = [(chest[0] - wide - 5 + k * 4, 69 - (k % 2) * 4 + sway * (3 - k) * .4) for k in range(4)]
+        hem = [(chest[0] + wide - 3, 54), (chest[0] - wide, 53), *ragged]
+        pygame.draw.polygon(s, mix(coat, INK, .45), hem)
+    arm(hands[0], hands[1], mix(skin, INK, .3) if look.get("bare") else shade)
+    for x, lift, dark in ((legs[0], legs[1], .3), (legs[2], legs[3], 0)):
+        if kick and not dark:                               # hip, knee, then the boot, sole first
+            foot = (cx + 4 + kick * 19, 68 - kick * 10)
+            pygame.draw.line(s, cloth, (cx + 3, 65), foot, 6)
+            rect(mix(trim, INK, .4), foot[0] - 1, foot[1] - 5, 4, 9, 1)
+            continue
+        rect(mix(cloth, INK, dark), cx + x - 3, 64 - lift, 6, 6)
+        rect(mix(trim, INK, .4 + dark), cx + x - 3, 69 - lift, 8, 3, 1)
+    if mine:
+        draw_wear(look, body, t)
+        if look["clasp"]:                                   # it glows with the element in use
+            body.dot(trim, 1, -2, 3)
+            body.dot(tint or look["glow"], 1, -2, 2)
+        draw_face(look, head, tint, t % 170 <= 5)
+        for part in look["head"]:
+            (draw_hair if part in HAIR else draw_hat)(part, look, head, t)
+    else:
+        draw_costume(look, rect, s, chest, wide, hx, hy, t, tint)
     if look.get("horns"):                                   # a boss wears a crown of horns
         for k, high in ((-8, 6), (-2, 9), (4, 6)):
             pygame.draw.polygon(s, trim, [(hx + k - 1, hy - 8), (hx + k + 5, hy - 8), (hx + k + 2 - k * .3, hy - 9 - high)])
-    arm(hands[2], hands[3], lit)
+    arm(hands[2], hands[3], skin if look.get("bare") else lit)
     mask = pygame.mask.from_surface(s)
     out = pygame.Surface((80, 80), pygame.SRCALPHA)
     edge = mask.to_surface(setcolor=INK, unsetcolor=(0, 0, 0, 0))
@@ -2831,7 +3158,7 @@ class Game:
             self.portrait(i, x, 238, 1 - side * 2, self.weapon[side], skin=self.skins[side][i] if dressed else 0)
             if dressed:
                 text(v, "Skin (%s)" % "CV"[side], x, 38, WHITE, 1, "center")
-                text(v, "< %s >" % SKINS[i][self.skins[side][i]][0], x, 48, GLOW[i], 2, "center")
+                text(v, "< %s >" % SKINS[i][self.skins[side][i]]["name"], x, 48, GLOW[i], 2, "center")
                 self.button((x - 85, 34, 85, 28), SKIN_KEYS[side * 2])
                 self.button((x, 34, 85, 28), SKIN_KEYS[side * 2 + 1])
             many = self.many[side] if i == HUMAN and self.mode not in (4, ONLINE) else 1
