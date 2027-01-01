@@ -118,26 +118,28 @@ def text(surf, s, x, y, color=WHITE, scale=1, align="left"):
 
 
 # --------------------------------------------------------------------- sound
-# More original music. Every bar has 16 steps; a digit is a note of the scale, a dot is silence.
-# name, seconds a step, scale, the bass note of each bar, then bass, kick, snare and hat patterns, and the melody.
+# Four original pieces: calm chords, a round bass, light drums and a tune that leaves room to breathe.
+# name, beats a minute, the lowest note of the tune, then two halves of eight bars: chord and melody.
+# A chord is its bass note (as a piano key number) and m for minor. Every bar has eight steps; a digit
+# is a note of the five-note scale, a dot lets the last one ring.
 TRACKS = (
-    ("Storm run", .115, (220, 261.6, 293.7, 329.6, 392, 440, 523.3, 587.3, 659.3, 784), (110, 87.3, 98, 82.4),
-     "x.xox.xox.xox.xo", "x...x...x...x.x.", "....x.......x..x", "..x...x...x...x.",
-     ("5.5.6.5.3.5.2.3.", "5.5.6.7.6.5.3.5.", "4.4.7.6.7.4.2.4.", "3.3.4.3.8.6.4.3.",
-      "8...7.6.5.6.5.3.", "6...5.3.5.3.2.0.", "7.7.8.7.6.4.2.4.", "8.8.9.8.7.6.4.3.")),
-    ("Iron march", .13, (220, 261.6, 293.7, 349.2, 392, 440, 523.3, 587.3, 698.5, 784), (73.4, 73.4, 58.3, 65.4),
-     "x..x..o.x..x.oo.", "x..x..x.x..x....", "....x.......x.xx", "x.x.x.x.x.x.x.x.",
-     ("2..2..3.2...5...", "2..2..3.4...3.1.", "3..3..5.3...7...", "4..4..6.4.3.1...",
-      "7..7..8.7...5...", "7..6..5.4.5.3...", "5..3..5.7...8...", "6..6..4.6.4.3.1.")),
-    ("Last spark", .105, (293.7, 329.6, 392, 440, 493.9, 587.3, 659.3, 784, 880, 987.8), (82.4, 98, 73.4, 65.4),
-     "x.oxx.oxx.oxx.ox", "x...x...x...x...", "....x..x....x...", "..xx..xx..xx..xx",
-     ("1.2.4.6.4.2.4.6.", "2.4.5.7.5.4.2.4.", "3.0.5.3.5.8.5.3.", "2.4.2.6.7.6.4.2.",
-      "6..6..7.6.4.2.4.", "7..7..5.4.5.7.9.", "8..8..7.5.3.5.7.", "7.6.4.2.4.6.7.9.")))
+    ("Wanderer", 92, 57,
+     ("45m 5..6..5.", "41 6.5.....", "48 4..3..4.", "43 2.......", "45m 3..5..6.", "41 6..5....", "43 7..4..2.", "45m 5......."),
+     ("41 6...8.6.", "43 7...4...", "45m 8...6.5.", "48 4.......", "41 5...6.5.", "43 4...2...", "45m 3..2..1.", "45m 0.......")),
+    ("Storm run", 110, 62,
+     ("38m 0.3.5.3.", "46 6..5....", "41 4.3.1.3.", "48 2.......", "38m 0.3.5.6.", "46 5..6..5.", "48 4..2..4.", "38m 3......."),
+     ("46 5...1...", "48 2...4...", "38m 5..3..1.", "38m 0.......", "46 1...5...", "48 4...2...", "41 3..1..3.", "48 2.......")),
+    ("Iron march", 98, 55,
+     ("43m 5...3.5.", "39 6...5...", "46 4...3.4.", "41 2.......", "43m 3...5.6.", "48m 7...5...", "41 4...7...", "43m 5......."),
+     ("39 5..6..5.", "41 7...4...", "43m 6..5..3.", "43m ........", "48m 2..5..7.", "39 6...5...", "41 4...2...", "43m 3.......")),
+    ("Last spark", 116, 59,
+     ("38 3.4.6.4.", "45 7...4...", "47m 5.6.8.6.", "43 5.......", "38 4.3.1.3.", "45 2...4...", "43 6..5..6.", "45 7......."),
+     ("43 6...5...", "45 4...7...", "38 8..6..4.", "47m 5.......", "43 1...5...", "45 4...2...", "47m 3..1..3.", "38 4.......")))
 
 
 class Audio:
     RATE = 22050
-    MUSIC = ("Wanderer", *(track[0] for track in TRACKS))
+    MUSIC = tuple(track[0] for track in TRACKS)
 
     def __init__(self):
         self.on, self.ok, self.sounds, self.music = True, False, {}, None
@@ -180,7 +182,7 @@ class Audio:
     def prepare(self, *tracks):
         for track in tracks:
             if self.ok and track not in self.tracks:
-                self.tracks[track] = self.compose(TRACKS[track - 1]) if track else self.make_music()
+                self.tracks[track] = self.compose(TRACKS[track])
 
     def volume(self, on, loud, effects):
         self.on, self.loud, self.effects = on, loud, effects
@@ -201,68 +203,65 @@ class Audio:
             out.append(int((tone * (1 - noise) + held * noise) * (1 - t) ** 2 * vol * 14000))
         return pygame.mixer.Sound(buffer=out.tobytes())
 
-    def make_music(self):
-        """A short original loop: a wandering five-note melody over drums."""
-        rng, step = random.Random(12), int(self.RATE * .19)
-        steps = 64
-        buf = np.zeros(step * steps)
-        scale = [220, 261.6, 293.7, 329.6, 392, 440, 523.3]
-
-        def drum(at, vol, low):
-            i = np.arange(int(step * .9))
-            if low:
-                v = np.sin(i * .045 * np.exp(-i / 2500))
-            else:
-                v = np.repeat([rng.uniform(-1, 1) for _ in range((len(i) + 1) // 2)], 2)[:len(i)]
-            buf[at * step + i] += v * vol * np.exp(-i / (700 if low else 260))
-
-        pos = 3
-        for s in range(steps):
-            bass = [110, 87.3, 98, 110][s // 16]
-            if s % 4 == 0:
-                self.note(buf, s * step, bass, step * 3, .32)
-            if s % 8 in (0, 3, 6):
-                drum(s, .55, True)
-            if s % 8 == 4:
-                drum(s, .22, False)
-            if s % 2 == 0 and rng.random() < .72:
-                pos = clamp(pos + rng.choice((-2, -1, 1, 2)), 0, len(scale) - 1)
-                self.note(buf, s * step, scale[pos], step * 3, .2)
-        return self.finish(buf)
-
-    def note(self, buf, at, freq, length, vol):
-        """A soft triangle tone. What rings past the end goes to the start, so the loop has no gap."""
-        i = np.arange(int(length))
-        wave = 4 * np.abs(i * freq / self.RATE % 1 - .5) - 1
-        buf[(at + i) % len(buf)] += wave * vol * np.exp(-i / (length * .3)) * np.minimum(1, i / 40)
-
-    @staticmethod
-    def finish(buf):
-        return pygame.mixer.Sound(buffer=(np.clip(buf, -1, 1) * 7000).astype(np.int16).tobytes())
+    def tone(self, key, seconds, attack, fade, *overtones):
+        """A soft note made of a few pure tones. It starts and ends gently, so nothing clicks."""
+        t = np.arange(int(self.RATE * seconds)) / self.RATE
+        turn = 2 * math.pi * 440 * 2 ** ((key - 69) / 12) * t
+        wave = np.sin(turn)
+        for k, loud in enumerate(overtones, 2):
+            wave += np.sin(turn * k) * loud
+        return wave * np.exp(-t / fade) * np.minimum(1, t / attack) * np.minimum(1, (seconds - t) / min(.25, seconds / 3))
 
     def compose(self, track):
-        """One of the TRACKS: the same tones and drums as the first piece, but faster."""
-        _, seconds, scale, roots, bass, kick, snare, hat, melody = track
-        step, rng = int(self.RATE * seconds), np.random.default_rng(5)
-        buf = np.zeros(step * 16 * len(melody))
-        i = np.arange(int(self.RATE * .17))
-        boom = np.sin(i * .045 * np.exp(-i / 2500)) * np.exp(-i / 700) * .55
-        hiss = np.repeat(rng.uniform(-1, 1, len(i) // 2 + 1), 2)[:len(i)]
-        drums = (kick, boom), (snare, hiss * np.exp(-i / 420) * .24), (hat, hiss * np.exp(-i / 110) * .09)
-        for bar, line in enumerate(melody):
-            for s in range(16):
-                at = (bar * 16 + s) * step
-                for pattern, sound in drums:
-                    if pattern[s] == "x":
-                        buf[(at + i) % len(buf)] += sound
-                if bass[s] != ".":              # o is an octave higher
-                    root = roots[bar % len(roots)] * (2 if bass[s] == "o" else 1)
-                    self.note(buf, at, root, step * 2, .2)
-                    self.note(buf, at, root * 2, step * 2, .08)     # small speakers can't play the lowest notes
-                if line[s] != ".":
-                    self.note(buf, at, scale[int(line[s])], step * 4, .2)
-                    self.note(buf, at + step * 3, scale[int(line[s])], step * 3, .05)       # a quiet echo
-        return self.finish(buf)
+        """One of the TRACKS: both halves, the first again, then a quiet part without the tune."""
+        _, tempo, lowest, first, second = track
+        step, made = int(self.RATE * 30 / tempo), {}
+        bar = 8 * step / self.RATE
+        band, tune = np.zeros((2, step * 8 * 32))
+        t = np.arange(int(self.RATE * .3)) / self.RATE
+        hiss = np.convolve(np.random.default_rng(5).uniform(-1, 1, len(t)), np.ones(5) / 5, "same")    # no sharp edge
+        boom = np.sin(2 * math.pi * (48 * t + 1.6 * (1 - np.exp(-t / .03)))) * np.exp(-t / .09) * np.minimum(1, t / .004) * .34
+        brush = hiss * np.exp(-t / .06) * np.minimum(1, t / .006) * .13
+        shaker = hiss * np.exp(-t / .025) * np.minimum(1, t / .008) * .05
+
+        def put(buf, at, sound, loud=1.0):      # what rings past the end goes to the start, so the loop has no gap
+            at %= len(buf)
+            end = min(len(sound), len(buf) - at)
+            buf[at:at + end] += sound[:end] * loud
+            buf[:len(sound) - end] += sound[end:] * loud
+
+        def play(buf, at, loud, *note):
+            if note not in made:
+                made[note] = self.tone(*note)
+            put(buf, at, made[note], loud)
+
+        for n, line in enumerate((*first, *second, *first, *first)):
+            chord, melody = line.split()
+            root, start, quiet = int(chord.strip("m")), n * 8 * step, n >= 24
+            keys = [root + 12 + k for k in (0, 3 if "m" in chord else 4, 7)]
+            keys = [k - 12 if k > 62 else k for k in keys]
+            for k in keys:                      # two almost equal tones together sound warm
+                for off in (-.04, .04):
+                    play(band, start, .05, k + off, bar * 1.15, .35, 9, .3, .1)
+            for s, loud in ((0, .24), (3, .15), (6, .17)):
+                play(band, start + s * step, loud, root, bar * .4, .012, .5, .45, .15)
+            for s in range(8):
+                at = start + s * step
+                if s in (0, 4) or s == 7 and n % 4 == 3:
+                    put(band, at, boom, .6 if quiet else 1)
+                if s in (2, 6) and not quiet:
+                    put(band, at, brush)
+                if s % 2:
+                    put(band, at, shaker)
+                if quiet:
+                    play(tune, at, .07, keys[(0, 1, 2, 1)[s % 4]] + 12, .8, .01, .25, .2)
+                elif melody[s] != ".":
+                    octave, k = divmod(int(melody[s]), 5)
+                    play(tune, at, .17 if s % 4 == 0 else .14, lowest + 12 * octave + (0, 3, 5, 7, 10)[k], 1.3, .012, .4, .22, .06)
+        for wait, loud in ((3, .28), (6, .12)):     # an echo that fades away
+            band += np.roll(tune, wait * step) * loud
+        band += tune
+        return pygame.mixer.Sound(buffer=(np.tanh(band) * 6300).astype(np.int16).tobytes())
 
     def play(self, name):
         if self.ok and self.on and name in self.sounds:

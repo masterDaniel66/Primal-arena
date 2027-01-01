@@ -6,20 +6,25 @@ splash and push. The computer fighters were trained with deep reinforcement
 learning (see primal_train.py); nobody told them how to fight.
 
 Modes
-  Story             50 levels in five chapters, with a boss on every tenth level; your
+  Story             100 levels in ten chapters, with a boss on every tenth level; your
                     progress is kept, and you can play finished levels again
   Watch AI vs AI    pick two fighters and how long each one trained; choose Random
                     to draw a new fighter for every battle (first to 3 wins)
   Evolution         the same match-up again and again, with more training each time
   Tournament        the Human and three others, best of three
   Play vs AI        you fight a trained fighter, from Easy to Extreme
-  Practice          try every power on a straw dummy that never fights back
+  Practice          try every power on a straw dummy; it stands still, or attacks you
+                    with a different element every few seconds
   Two players       one computer, one keyboard: aiming is automatic
   Online 1v1        two computers: one hosts a game, the other joins it
   Settings          sound, gameplay and general; also in the pause menu
 
 The Human has no powers but picks a weapon: spear, bow, sword or crossbow.
 You can put up to five of them on a side.
+
+Upgrades: after each round in Story and Play vs AI you choose one power, and its bar
+grows: a whole level for a win, half a level for a defeat. Every skin has its own
+upgrades. The Reset button under a fighter (or Delete, twice) sets a skin back to zero.
 
 Two players on one keyboard
   Player 1    A D W   move and jump      F G H   attack, hold, shape   R T Y V  the rest   Tab  element
@@ -72,7 +77,7 @@ import time
 import traceback
 import urllib.request
 
-VERSION = "8"                         # change it whenever the other files on GitHub change
+VERSION = "9"                         # change it whenever the other files on GitHub change
 SOURCE = "https://raw.githubusercontent.com/masterDaniel66/Primal-arena/main/"
 PARTS = ("primal_duel.py", "primal_sim.py", "primal_net.py", "primal_brains.npz", "primal_code.bin")
 EXTRA = "primal_code.bin"             # only makes the first start faster, so the game works without it
@@ -308,7 +313,8 @@ POWERS = [("Stream", "Hold water", "Freeze", "Ice fan", "Tidal wave", "Mend", "B
           ("Flame jet", "Hold fire", "Blue flame", "Lightning", "Flame ring", "Rocket dash", "Burning ground"), ("Gust", "Hold wind", "Wind shield", "Vortex", "Wind blade", "Sky leap", "Thunderclap"),
           ("Switches between", "water, earth,", "fire and air", "during the fight"),
           ("Draws one of", "the six fighters", "for each first-to-3", "battle"),
-          ("Never fights back", "and mends itself")]
+          ("Mends itself", "and can't be beaten")]
+ARTS = ("Throw", "Hold", "Shape", "Special", "Strike", "Self", "Rare art")     # Orin has these in every element
 ARMS = [("Thrust", "Guard", "Roll", "Throw spear", "Kick", "Bandage", "Pole vault"),
         ("Shoot", "Guard", "Roll", "Arrow rain", "Kick", "Bandage", "Fire arrow"),
         ("Slash", "Guard", "Roll", "Spin slash", "Kick", "Bandage", "Leaping cut"),
@@ -331,6 +337,8 @@ SETTINGS = (                            # section, then: name, key in OPTIONS, c
     ("General", (("Fullscreen", "full", ("Off", "On"), 0), ("Sparks", "sparks", ("Few", "Many"), 1),
                  ("Pictures a second", "smooth", ("30", "60"), 1), ("Show the speed", "rate", ("Off", "On"), 0))))
 OPTIONS = {key: usual for _, lines in SETTINGS for _, key, _, usual in lines}
+TEMPERS = ("Stands still", "Attacks slowly", "Attacks a lot")
+RESET_KEY = -31                         # the button that sets the upgrades of a skin back
 TAB_KEYS = (-21, -22, -23)              # the sections of the settings, made up in the same way
 SKIN_KEYS = (-11, -12, -13, -14)        # not real keys: the skin arrows, left and right side
 BUTTONS = ("Start", "Host a game", "Join a game")
@@ -407,10 +415,70 @@ STORY = (
         (HUMAN, W3, 5, "The last wall of the Hollow."),
         (HUMAN, W0, 5, "They will not let you pass."),
         (ORIN, 0, 1, "Orin was sent to stop you. By whom?"),
-        (ORIN, 0, 1, "The one who broke the Heartstone."))))
+        (ORIN, 0, 1, "The one who broke the Heartstone."))),
+    ("The Frozen Sea", (3, 0, 10), ("The Heartstone beats again. But Nox was not hiding from you.",
+                                    "He was holding five doors shut. The first one is made of ice."), (
+        (0, 0, 1, "Maris hears singing under the ice."),
+        (HUMAN, W0, 4, "Fishermen with frost in their eyes."),
+        (3, 0, 1, "Ilo flew north and came back wrong."),
+        (HUMAN, W1, 4, "Arrows as cold as the wind."),
+        (0, 0, 1, "The tide stands still. Maris does not."),
+        (1, 0, 1, "Torv is frozen to the bone, and faster for it."),
+        (HUMAN, W3, 4, "The crew of a ship that sank long ago."),
+        (2, 0, 1, "Cinder's fire burns white with cold."),
+        (0, 0, 1, "The last singer of the choir."),
+        (0, 0, 1, "The ice opens. Something looks up."))),
+    ("The Iron Root", (1, 5, 6), ("One door is closed. The second lies so deep that stone turns to iron.",
+                                  "A root grows there, and it drinks from the mountain."), (
+        (1, 0, 1, "Torv will not let the mountain die."),
+        (HUMAN, W2, 4, "Diggers with iron hands."),
+        (2, 0, 1, "Cinder lights the way, right at you."),
+        (1, 0, 1, "The tunnel closes behind you."),
+        (HUMAN, W3, 5, "Bolts from every crack in the wall."),
+        (3, 0, 1, "Ilo has not seen the sky for a month."),
+        (0, 0, 1, "Maris rides an underground river."),
+        (HUMAN, W0, 5, "A forest of spears."),
+        (1, 0, 1, "Torv, half stone and half iron."),
+        (1, 0, 1, "The root pulls itself out of the ground."))),
+    ("The Blue Sun", (8, 2, 7), ("Behind the third door it is always noon.",
+                                 "A second sun hangs over the terraces, and it is coming down."), (
+        (2, 0, 1, "Cinder has never been this happy."),
+        (HUMAN, W1, 5, "Archers with the sun at their backs."),
+        (0, 0, 1, "Maris guards the last well."),
+        (2, 0, 1, "The air itself catches fire."),
+        (HUMAN, W2, 5, "Swords fresh from the furnace."),
+        (3, 0, 1, "Ilo rides the hot wind."),
+        (1, 0, 1, "Torv is melting, and does not care."),
+        (HUMAN, W3, 5, "The guards of the endless noon."),
+        (2, 0, 1, "Cinder burns blue."),
+        (2, 0, 1, "The sun touches the ground."))),
+    ("The Endless Sky", (9, 10, 11), ("The fourth door has no floor.",
+                                      "Whoever falls there keeps falling. So stay on your feet."), (
+        (3, 0, 1, "Ilo says the sky is calling."),
+        (HUMAN, W0, 5, "Lancers of the falling city."),
+        (2, 0, 1, "Cinder, a comet with a grin."),
+        (3, 0, 1, "Two storms, and you between them."),
+        (HUMAN, W1, 5, "It rains arrows here."),
+        (1, 0, 1, "Torv stands on a flying rock."),
+        (0, 0, 1, "Maris throws a whole cloud."),
+        (HUMAN, W2, 5, "The last soldiers of the city."),
+        (3, 0, 1, "Ilo at the very top of the world."),
+        (3, 0, 1, "The sky blinks."))),
+    ("The First Four", (11, 4, 6), ("Behind the last door sits the one who made the Heartstone,",
+                                    "and who wants it back. All four elements answer to one hand."), (
+        (ORIN, 0, 1, "Orin will not let you go in alone."),
+        (HUMAN, W2, 5, "Shadows that remember being human."),
+        (0, 0, 1, "Maris, as the sea once was."),
+        (1, 0, 1, "Torv, as the mountains once were."),
+        (2, 0, 1, "Cinder, as the first fire was."),
+        (3, 0, 1, "Ilo, as the first wind was."),
+        (HUMAN, W1, 5, "A wall of bows."),
+        (HUMAN, W3, 5, "Nobody has ever come this far."),
+        (ORIN, 0, 1, "Your own reflection, in four colours."),
+        (ORIN, 0, 1, "The first of all."))))
 LAST = 10 * len(STORY)
-ENDING = ("The shards fit together. Rain falls, stone settles, fires burn low, and the wind sings.",
-          "The Heartstone beats again, and four old friends remember who they were.",
+ENDING = ("The last door closes. Rain falls, stone settles, fires burn low, and the wind sings.",
+          "The Heartstone belongs to nobody now, and four old friends walk home with you.",
           "You can play every level again, or try a harder difficulty.")
 # one for every tenth level: name, title, map, element of its attack, health, strength, colours
 BOSSES = (
@@ -423,7 +491,19 @@ BOSSES = (
     dict(name="Zephra", title="The Storm Queen", map=10, health=1.6, hit=.4, skin=(206, 214, 236), hair=(110, 124, 186), style="scarf",
          coat=(66, 74, 128), trim=(240, 244, 255), legs=(44, 48, 88), build=0),
     dict(name="Nox", title="The Hollow One", map=11, health=1.7, hit=.36, skin=(66, 58, 78), hair=(24, 18, 34), style="hood",
-         coat=(30, 24, 42), trim=(232, 72, 92), legs=(20, 16, 28), build=1, glow=(255, 96, 110)))
+         coat=(30, 24, 42), trim=(232, 72, 92), legs=(20, 16, 28), build=1, glow=(255, 96, 110)),
+    dict(outfit("Sygra", "f", "stardress", "parted circlet", "long furcape", (150, 190, 220), (236, 246, 255), (52, 92, 150),
+                (170, 236, 255), (30, 50, 90), (214, 236, 250), 1), title="The Frozen Choir", map=3, health=1.8, hit=.6, clasp=False),
+    dict(outfit("Ferrum", "m", "warplate", "bald beard", "cape", (112, 104, 110), (62, 58, 70), (76, 72, 86),
+                (206, 122, 74), (46, 42, 54), (52, 36, 38), 3), title="The Iron Root", map=1, health=1.8, hit=.55, clasp=False),
+    dict(outfit("Solenne", "f", "robe", "parted suncrown", "long streamers", (70, 60, 92), (110, 190, 255), (34, 52, 120),
+                (150, 226, 255), (22, 30, 70), (236, 246, 255), 1), title="The Blue Sun", map=8, health=1.7, hit=.45, clasp=False,
+         glow=(130, 200, 255)),
+    dict(outfit("Aurel", "m", "robe", "elder", "kite", (196, 176, 206), (250, 244, 255), (116, 84, 150),
+                (250, 214, 130), (70, 50, 96), (236, 200, 230), 1), title="The Endless Sky", map=9, health=1.9, hit=.5, clasp=False),
+    dict(outfit("Umbra", "m", "quarters", "mask", "halo cape", (54, 46, 66), (24, 18, 34), (30, 26, 44),
+                (255, 226, 150), (18, 16, 28), (64, 30, 60), 2), title="The First of All", map=11, health=2.1, hit=.48, clasp=True,
+         glow=(255, 240, 190)))
 
 
 def story_level(n):
@@ -431,7 +511,7 @@ def story_level(n):
     _, maps, _, levels = STORY[(n - 1) // 10]
     foe, weapon, many, words = levels[(n - 1) % 10]
     boss = BOSSES[n // 10 - 1] if n % 10 == 0 else None
-    ease = (n - 1) / (LAST - 1)                 # 0 at the start, 1 at the end
+    ease = (n - 1) / 49                         # 0 at the start, 1 at level 50, 2 at the end
     if boss:
         health, hit = boss["health"], boss["hit"]
     else:
@@ -1430,6 +1510,84 @@ def text_width(words):
     return text_image(words, WHITE).get_width()
 
 
+FULL = 20                               # an upgrade has ten levels, each made of two halves
+STRONGER, CHEAPER = .03, .025           # what each level adds to the effect, and takes off mana and waiting
+
+
+class Growth:
+    """Makes the powers of the left side stronger, following a player's upgrades.
+
+    The rules of the fight stay the same for everybody. This watches each frame of them, works
+    out which power did what, and adds the bonus: more damage, healing and armour, and part of
+    the mana and the waiting time back.
+    """
+
+    def __init__(self, match, halves):
+        self.match, self.halves = match, halves
+        self.mine = [i for i, team in enumerate(match.side) if not team]
+        self.made_by = np.zeros(sim.MB, np.int64)               # the power behind each loose thing
+        self.last = [0] * match.count                           # the power that hit each fighter last
+        self.fighters = self.stuff = None
+
+    def level(self, power):
+        return self.halves[power - 1] / 2 if 0 < power < 8 else 0.0
+
+    def before(self):
+        self.fighters, self.stuff = self.match.w.F[0].copy(), self.match.w.B[0].copy()
+
+    def after(self):
+        w, old, was = self.match.w, self.fighters, self.stuff
+        f, b, happened = w.F[0], w.B[0], w.E[0, :int(w.EC[0, 0])]
+        for row in happened:
+            i = int(row[4])
+            if row[0] == sim.EV_DMG and self.match.side[i]:
+                self.last[i] = power = self.guilty(i, happened)
+                more = min(float(f[i, sim.HP]), float(row[3]) * STRONGER * self.level(power))
+                f[i, sim.HP] -= more
+                row[3] += more
+        for i in self.mine:
+            me, then, power = f[i], old[i], int(f[i, sim.ACT])
+            level = self.level(power)
+            if not level or me[sim.HP] <= 0:
+                continue
+            spent = float(then[sim.FOC] + .42 - me[sim.FOC])
+            if spent > 0:
+                me[sim.FOC] = min(sim.MAX_FOC, me[sim.FOC] + spent * CHEAPER * level)
+            if me[sim.CD] > then[sim.CD]:
+                me[sim.CD] *= 1 - CHEAPER * level
+            if power == sim.P_SELF:
+                if me[sim.HP] > then[sim.HP]:
+                    me[sim.HP] = min(me[sim.TOP], me[sim.HP] + (me[sim.HP] - then[sim.HP]) * STRONGER * level)
+                if me[sim.ARMOR] > then[sim.ARMOR]:
+                    me[sim.ARMOR] *= 1 + STRONGER * level
+        # remember who made the new things, for when they hit
+        kind, before = b[:, sim.KIND], was[:, sim.KIND]
+        jumped = np.abs(b[:, sim.BX] - was[:, sim.BX]) + np.abs(b[:, sim.BY] - was[:, sim.BY]) > 45
+        melted = (before == sim.K_ICE) & (kind == sim.K_WATER)
+        for j in np.flatnonzero((kind != 0) & ((before == 0) | jumped | (kind != before) & ~melted)):
+            own = int(b[j, sim.OWN])
+            if own in self.mine:
+                self.made_by[j] = int(f[own, sim.MOVE if self.match.el[own] == HUMAN else sim.ACT])
+
+    def guilty(self, i, happened):
+        """The power that just hurt fighter i."""
+        now, foe, kinds = self.match.w.F[0], self.fighters[i], happened[:, 0]
+        if sim.EV_CLAP in kinds:
+            return sim.P_RARE
+        if sim.EV_BOLT in kinds:
+            return sim.P_SPECIAL
+        for k in self.mine:
+            if self.match.el[k] == HUMAN and now[k, sim.SWING] >= 11 and now[k, sim.MOVE] != sim.P_SHAPE and abs(now[k, sim.X] - foe[sim.X]) < 75:
+                return int(now[k, sim.MOVE])
+        b = self.stuff
+        far = np.abs(b[:, sim.BX] - foe[sim.X]) + np.abs(b[:, sim.BY] - foe[sim.Y] + 18 * foe[sim.SIZE])
+        far[(b[:, sim.KIND] == 0) | ~np.isin(b[:, sim.OWN], self.mine)] = 999
+        j = int(np.argmin(far))
+        if far[j] < 55 * foe[sim.SIZE] and self.made_by[j]:
+            return int(self.made_by[j])
+        return sim.P_RARE if foe[sim.GRIP] > 0 else self.last[i] or int(now[self.mine[0], sim.ACT])
+
+
 class Match:
     """One fight on screen: the simulation plus everything needed to show it."""
 
@@ -1470,6 +1628,8 @@ class Match:
         self.boss, self.angry, self.charge, self.falling = None, False, 240, []        # story bosses
         self.doubt = 0.0                        # how often the right side hesitates
         self.calm, self.combo = 999, 0.0        # practice: frames since the last hit, damage in a row
+        self.temper, self.safe = 0, 0           # practice: how the dummy behaves, frames since it hurt you
+        self.growth = None                      # the player's upgrades
 
     def challenge(self, hit=1.0, takes=1.0, doubt=0.0, health=1.0, boss=None):
         """Make the right side weaker or stronger than usual, or turn it into a boss."""
@@ -1549,12 +1709,16 @@ class Match:
         home = W / 2 + 110
         gap = home - float(dummy[sim.X])        # the dummy strolls back to its place
         walk = clamp(gap / 20, -1, 1) if self.calm > 60 and abs(gap) > 12 else 0
-        self.act[1] = walk, 0, float(me[sim.X] - dummy[sim.X]) or 1, 0, 0, 0
+        if self.temper:
+            self.dummy_attacks(gap)
+        else:
+            self.act[1] = walk, 0, float(me[sim.X] - dummy[sim.X]) or 1, 0, 0, 0
         me[sim.FOC], me[sim.FLASK] = sim.MAX_FOC, max(.6, me[sim.FLASK])
         if w.M[0, 0] > 600:
             w.M[0, 0] = 0                       # no time limit
-        before = float(dummy[sim.HP])
+        before, mine = float(dummy[sim.HP]), float(me[sim.HP])
         self.update(person)
+        self.safe = 0 if me[sim.HP] < mine else self.safe + 1
         hurt = before - float(dummy[sim.HP])
         if hurt > 0:
             self.combo = hurt + (self.combo if self.calm < 90 else 0)
@@ -1563,13 +1727,32 @@ class Match:
             self.calm += 1
         if dummy[sim.HP] < 80 or self.calm > 90:
             dummy[sim.HP] = sim.MAX_HP
-        if self.el[0] not in (sim.WATER, HUMAN):
+        if self.temper:
+            if me[sim.HP] < .3 * me[sim.TOP] or self.safe > 180 and me[sim.ACT] != sim.P_SELF:
+                me[sim.HP] = me[sim.TOP]        # nobody loses against a dummy
+        elif self.el[0] not in (sim.WATER, HUMAN):
             me[sim.HP] = me[sim.TOP]
         elif me[sim.HP] >= me[sim.TOP] and me[sim.ACT] != sim.P_SELF:
             me[sim.HP] = me[sim.TOP] / 2                     # so that there is something to mend
         for i, x in ((0, W / 2 - 110), (1, home)):
             if f[i, sim.Y] > H + 8:             # fell off: drop back in
                 f[i, sim.X], f[i, sim.Y], f[i, sim.VX], f[i, sim.VY] = x, sim.GROUND - 90, 0, 0
+
+    def dummy_attacks(self, gap):
+        """The dummy aims and attacks like a trained fighter, but stays near its place."""
+        w, dummy, t = self.w, self.w.F[0, 1], self.t
+        if t % 360 == 1:                        # every six seconds another element
+            self.el[1] = w.el[0, 1] = random.choice([e for e in range(4) if e != self.el[1]])
+            dummy[sim.CHG] = 0
+            self.spark(float(dummy[sim.X]), float(dummy[sim.Y]) - 20, GLOW[self.el[1]], 16, 2.6)
+        dummy[sim.FOC], dummy[sim.FLASK] = sim.MAX_FOC, 1
+        if t % sim.DECIDE == 0:
+            choice = self.brains.think(len(self.brains.minutes) - 1, self.el[1], w.sense()[0][1], self.rng)[0]
+            sim.decode_one(w.F[0], 1, choice, self.act[1])
+        if abs(gap) > 50:
+            self.act[1, 0] = 1 if gap > 0 else -1
+        if self.act[1, 4] == sim.P_SELF or self.temper == 1 and t % 150 > 45 and dummy[sim.CHG] <= 0:
+            self.act[1, 4] = sim.P_NONE         # it mends anyway, and the slow one rests between attacks
 
     def switch(self, i, el):
         """Orin changes element."""
@@ -1621,7 +1804,11 @@ class Match:
             if self.boss:
                 self.boss_turn()
             w.dealt[:] = 0
+            if self.growth:
+                self.growth.before()
             sim.play_frame(w.F[0], w.B[0], w.T[0], w.M[0], w.el[0], self.act, w.E[0], w.EC[0], w.dealt[0])
+            if self.growth:
+                self.growth.after()
             self.read_events()
             if w.M[0, 1]:
                 self.over = 1
@@ -2267,6 +2454,9 @@ class Game:
         self.hard, self.stage_now, self.reached = 1, 1, 1       # difficulty, story level, furthest level
         self.skins = [[0] * (HUMAN + 1) for _ in (0, 1)]        # the skin chosen for every fighter, left and right
         self.worn, self.guest, self.outfits = [0, 0], 0, {}     # skins in this battle, the online player's, the tournament's
+        self.upgrades = {}                      # (fighter, skin): half levels of each of the seven powers
+        self.temper, self.sure = 0, 0           # practice dummy; time left to confirm a reset
+        self.gain, self.age_of, self.filled, self.grown = 0, 0, 0, 0            # the upgrade screen
         self.read_save()
         self.demo = Match((0, 2), (self.last, self.last), self.brains)
         self.demo.update()
@@ -2521,7 +2711,7 @@ class Game:
             return [("Level", "%d of %d" % (self.stage_now, LAST)), ("Difficulty", LEVELS[self.hard][0]),
                     ("You", NAMES[self.pick[0]]), *self.arm_rows(0, "Your"), ("Start", "")]
         if self.mode == 4:
-            return [("You", NAMES[self.pick[0]]), *self.arm_rows(0, "Your"), *self.map_rows(), ("Start", "")]
+            return [("You", NAMES[self.pick[0]]), *self.arm_rows(0, "Your"), *self.map_rows(), ("Dummy", TEMPERS[self.temper]), ("Start", "")]
         if self.mode == DUO:
             return [("Player 1", NAMES[self.pick[0]]), *self.arm_rows(0, "P1"), ("Player 2", NAMES[self.pick[1]]), *self.arm_rows(1, "P2"),
                     *self.map_rows(), ("Start", "")]
@@ -2573,6 +2763,7 @@ class Game:
 
     def do_setup(self):
         self.change_skin()
+        self.reset_upgrades()
         rows = self.rows()
         move = self.hit(pygame.K_DOWN, pygame.K_s) - self.hit(pygame.K_UP, pygame.K_w)
         turn = self.hit(pygame.K_RIGHT, pygame.K_d) - self.hit(pygame.K_LEFT, pygame.K_a)
@@ -2591,6 +2782,8 @@ class Game:
                 self.many[side] = (self.many[side] - 1 + turn) % MOST + 1
             elif name == "Difficulty":
                 self.hard = (self.hard + turn) % len(LEVELS)
+            elif name == "Dummy":
+                self.temper = (self.temper + turn) % len(TEMPERS)
             elif name == "Level":
                 self.stage_now = (self.stage_now - 1 + turn) % self.reached + 1
             elif name == "Map group":
@@ -2636,13 +2829,104 @@ class Game:
             if isinstance(skins, list) and len(skins) == 2 and all(isinstance(one, list) and len(one) == HUMAN + 1 and all(
                     type(k) is int and 0 <= k < MANY for k in one) for one in skins):
                 self.skins = skins
+            grown = found.get("upgrades")
+            for one in grown if isinstance(grown, list) else ():
+                if isinstance(one, list) and len(one) == 9 and all(type(k) is int and 0 <= k <= FULL for k in one) and one[0] in SKINS and one[1] < MANY:
+                    self.upgrades[one[0], one[1]] = one[2:]
+
+    def halves(self, who, skin):
+        """The upgrades of a skin, as a list that can be changed."""
+        return self.upgrades.setdefault((who, skin), [0] * 7)
+
+    def grow_match(self):
+        """Use the player's upgrades in this fight."""
+        m = self.match
+        if m.who[0] in SKINS and any(self.halves(m.who[0], m.skins[0])):
+            m.growth = Growth(m, self.halves(m.who[0], m.skins[0]))
+
+    def reset_upgrades(self):
+        """Setup screen: the button has to be pressed twice."""
+        who = self.pick[0]
+        self.sure = max(0, self.sure - 1)
+        if self.mode in (3, 4, TALE) and who in SKINS and self.hit(RESET_KEY, pygame.K_DELETE):
+            halves = self.halves(who, self.skins[0][who])
+            if self.sure:
+                halves[:] = [0] * 7
+                self.sure = 0
+                self.write_save()
+                audio.play("ko")
+            elif any(halves):
+                self.sure = 240
+                audio.play("bell")
+        elif self.keys:
+            self.sure = 0
+
+    def do_grow(self):
+        """After a round: choose one power, watch its bar grow, go on."""
+        self.match.update()
+        self.age_of += 1
+        halves = self.halves(self.match.who[0], self.match.skins[0])
+        if self.filled:
+            self.filled -= 1
+            if not self.filled:
+                self.leave_grow()
+            return
+        move = self.hit(pygame.K_DOWN, pygame.K_s) - self.hit(pygame.K_UP, pygame.K_w)
+        if move:
+            self.row = (self.row + move) % 7
+            audio.play("menu")
+        if self.ok() and self.age_of > 30:      # someone may still be jumping
+            if halves[self.row] >= FULL:
+                audio.play("block")
+                return
+            halves[self.row] = min(FULL, halves[self.row] + self.gain)
+            self.filled, self.grown = 50, self.row
+            self.write_save()
+            audio.play("perfect")
+
+    def leave_grow(self):
+        if self.mode == TALE:
+            self.screen, self.row = "result", 0
+        else:
+            self.screen, self.row = "fight", 0
+            self.next_fight()
+
+    def draw_grow(self):
+        v, m = self.view, self.match
+        who, skin = m.who[0], m.skins[0]
+        halves = self.halves(who, skin)
+        m.draw(v, self.backs[self.arena], self.arena)
+        self.shade(190)
+        text(v, "Upgrade one power", W // 2, 20, GOLD, 4, "center")
+        text(v, "You won: a whole level" if self.gain == 2 else "You get half a level for trying", W // 2, 54, WHITE, 1, "center")
+        self.portrait(who, 100, 262, 1, int(m.w.F[0, 0, sim.WEAPON]) if who == HUMAN else None, skin=skin)
+        text(v, SKINS[who][skin]["name"], 100, 270, GLOW[who], 2, "center")
+        text(v, "%d of %d" % (sum(halves) // 2, 7 * FULL // 2), 100, 288, WHITE, 1, "center")
+        names = ARTS if who == ORIN else powers_of(who, int(m.w.F[0, 0, sim.WEAPON]))
+        for k, name in enumerate(names):
+            y, on, full = 78 + k * 30, k == self.row, halves[k] >= FULL
+            text(v, name, 200, y + 4, GOLD if on else WHITE, 2)
+            for n in range(FULL // 2):          # ten boxes, which can be half full
+                box = pygame.Rect(388 + n * 17, y, 15, 14)
+                pygame.draw.rect(v, INK, box)
+                part = clamp(halves[k] - 2 * n, 0, 2) * 6.5
+                fresh = on and self.filled and halves[k] - self.gain < 2 * n + 2 and part
+                pygame.draw.rect(v, mix(GLOW[who], WHITE, .8 if fresh and self.filled // 5 % 2 else 0), (box.x + 1, y + 1, int(part), 12))
+                pygame.draw.rect(v, GOLD if on else GREY, box, 1)
+            text(v, "Full" if full else "+%d%%" % round(halves[k] / 2 * STRONGER * 100), 566, y + 4, GOLD if full else GREY, 1)
+            self.button((190, y - 8, 430, 30), pygame.K_RETURN, k)
+        level = (halves[self.row] if self.filled else min(FULL, halves[self.row] + self.gain)) / 2
+        text(v, "%s: %d%% stronger, %d%% less mana and waiting" % (names[self.row], round(level * STRONGER * 100), round(level * CHEAPER * 100)),
+             W // 2 + 60, 296, WHITE, 1, "center")
+        text(v, "Every skin keeps its own upgrades", W // 2 + 60, 312, GREY, 1, "center")
 
     def write_save(self):
         try:
             os.makedirs(os.path.dirname(SAVE), exist_ok=True)
             with open(SAVE + ".new", "w", encoding="utf-8") as file:
                 file.write(json.dumps({"reached": self.reached, "hard": self.hard, "fighter": self.pick[0], "weapon": self.weapon[0],
-                                       "skins": self.skins}))
+                                       "skins": self.skins,
+                                       "upgrades": [[*key, *halves] for key, halves in self.upgrades.items() if any(halves)]}))
             os.replace(SAVE + ".new", SAVE)     # all or nothing, even if the computer switches off
         except OSError:
             pass                                # can't write here: the story still works, it just isn't kept
@@ -2665,6 +2949,7 @@ class Game:
                            [self.weapon[0] if self.pick[0] == HUMAN else MIXED, level["weapon"]],
                            [self.many[0] if self.pick[0] == HUMAN else 1, level["many"]], [self.wear(0, me), level["skin"]])
         self.match.challenge(hit * level["hit"], takes, doubt, level["health"], level["boss"])
+        self.grow_match()
         self.screen, self.paused = "fight", False
         audio.play("bell")
 
@@ -2878,6 +3163,9 @@ class Game:
                            [n if c and self.mode not in (4, ONLINE) else 1 for n, c in zip(self.many, chosen)], self.worn)
         if self.mode == 3:
             self.match.challenge(*LEVELS[self.hard][1:])
+        if self.mode in (3, 4):
+            self.grow_match()
+        self.match.temper = self.temper if self.mode == 4 else 0
         self.screen, self.paused = "fight", False
         audio.play("bell")
         if self.link:
@@ -2992,11 +3280,16 @@ class Game:
         m = self.match
         if m.over == 1 and not getattr(m, "scored", False):
             m.scored = True
+            self.gain = 2 if m.winner == 0 else 1
             if self.mode == TALE and m.winner == 0 and self.stage_now == self.reached < LAST:
                 self.reached += 1
                 self.write_save()
             if m.winner >= 0:
                 self.wins[m.winner] += 1
+        elif m.over > 130 and self.gain and self.mode in (3, TALE) and min(self.halves(m.who[0], m.skins[0])) < FULL:
+            halves = self.halves(m.who[0], m.skins[0])
+            self.screen, self.age_of, self.filled = "grow", 0, 0
+            self.row = next(k for k in (self.grown, *range(7)) if halves[k] < FULL)
         elif m.over > 130 and self.mode == TALE:
             self.screen, self.row = "result", 0
         elif m.over > 130:
@@ -3136,7 +3429,7 @@ class Game:
         self.shade(130)
         text(v, "Level %d cleared!" % self.stage_now if won else "Defeated", W // 2, 90, GOLD if won else (240, 92, 84), 4, "center")
         if won and m.boss:
-            text(v, m.boss["name"] + " has fallen" + (", and a shard is yours" if self.stage_now < LAST else ""), W // 2, 126, WHITE, 1, "center")
+            text(v, m.boss["name"] + " has fallen" + (", and a shard is yours" if self.stage_now < 50 else "" if self.stage_now in (50, LAST) else ", and a door closes"), W // 2, 126, WHITE, 1, "center")
         elif not won:
             text(v, "Time is up: whoever has more health left wins" if m.w.M[0, 0] >= m.w.M[0, sim.LIMIT] else "Try again, or choose an easier difficulty", W // 2, 126, WHITE, 1, "center")
         self.label_button(("The end" if self.stage_now == LAST else "Next level") if won else "Try again", W // 2 - 48, 160, pygame.K_RETURN)
@@ -3166,8 +3459,13 @@ class Game:
             if side and self.mode == ONLINE:    # they choose on their own computer
                 continue
             text(v, ELEMENTS[i], x, 266, WHITE, 1, "center")
-            for k, p in enumerate(powers_of(i, self.weapon[side])):
-                text(v, p, x, 277 + k * 9, WHITE, 1, "center")
+            grown = self.halves(i, self.skins[0][i]) if not side and self.mode in (3, 4, TALE) and i in SKINS else [0] * 7
+            powers = ARTS if i == ORIN and any(grown) else powers_of(i, self.weapon[side])
+            for k, p in enumerate(powers):
+                plus = grown[k] if len(powers) == 7 else 0
+                text(v, p + (" +%d%%" % round(plus / 2 * STRONGER * 100) if plus else ""), x, 277 + k * 9, GOLD if plus else WHITE, 1, "center")
+            if any(grown):
+                self.label_button("Really reset?" if self.sure else "Reset upgrades", x, H - 16, RESET_KEY)
         rows = self.rows()
         tight = len(rows) > 6                   # many choices: name and value on one line
         for k, (name, value) in enumerate(rows):
